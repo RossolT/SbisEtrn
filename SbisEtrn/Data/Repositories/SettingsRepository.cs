@@ -18,6 +18,7 @@ namespace SbisEtrn.Data.Repositories
         private const string KeyOnlyAwaitingFilter = "OnlyAwaitingFilter";
         private const string KeyDefaultPeriodDays = "DefaultPeriodDays";
         private const string KeyCertificateContainerName = "CertificateContainerName";
+        private const string KeyTheme = "Theme";
 
         private readonly SbisEtrnDbContext _context;
 
@@ -34,6 +35,7 @@ namespace SbisEtrn.Data.Repositories
             model.SbisApiUrl = await GetValueAsync(KeySbisApiUrl) ?? model.SbisApiUrl;
             model.DefaultDeliveryAddressFilter = await GetValueAsync(KeyDeliveryAddressFilter);
             model.CertificateContainerName = await GetValueAsync(KeyCertificateContainerName);
+            model.Theme = await GetValueAsync(KeyTheme) ?? model.Theme;
 
             var timeout = await GetValueAsync(KeyTimeoutSeconds);
             if (int.TryParse(timeout, NumberStyles.Integer, CultureInfo.InvariantCulture, out var t))
@@ -68,6 +70,7 @@ namespace SbisEtrn.Data.Repositories
             await SetValueAsync(KeyDefaultPeriodDays,
                 settings.DefaultPeriodDays.ToString(CultureInfo.InvariantCulture));
             await SetValueAsync(KeyCertificateContainerName, settings.CertificateContainerName);
+            await SetValueAsync(KeyTheme, settings.Theme);
         }
 
         public Task<string> GetValueAsync(string key)
@@ -75,9 +78,8 @@ namespace SbisEtrn.Data.Repositories
             if (string.IsNullOrWhiteSpace(key))
                 throw new ArgumentException("Не указан ключ настройки.", nameof(key));
 
-            return Task.Run(() =>
+            return _context.ExecuteAsync(conn =>
             {
-                var conn = _context.GetConnection();
                 const string sql = "SELECT Value FROM Settings WHERE Key = @key";
 
                 using (var cmd = new SQLiteCommand(sql, conn))
@@ -96,9 +98,8 @@ namespace SbisEtrn.Data.Repositories
             if (string.IsNullOrWhiteSpace(key))
                 throw new ArgumentException("Не указан ключ настройки.", nameof(key));
 
-            return Task.Run(() =>
+            return _context.ExecuteAsync(conn =>
             {
-                var conn = _context.GetConnection();
                 const string sql = @"
 INSERT INTO Settings (Key, Value, UpdatedUtc)
 VALUES (@key, @value, @updated)

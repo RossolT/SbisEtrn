@@ -14,6 +14,8 @@ namespace SbisEtrn.Forms
         public LoginForm()
         {
             InitializeComponent();
+            UiTheme.EnableDarkTitleBar(this);
+            UiTheme.ApplyAppIcon(this);
             this.Load += LoginForm_Load;
         }
 
@@ -63,7 +65,7 @@ namespace SbisEtrn.Forms
                 {
                     Logger.Warn("Сертификаты не найдены.");
 
-                    MessageBox.Show(
+                    UiMessageBox.Show(this,
                         "Не найдено ни одного сертификата с закрытым ключом.\n" +
                         "Убедитесь, что установлен КриптоПро CSP и вставлен носитель.",
                         "Сертификаты", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -78,7 +80,7 @@ namespace SbisEtrn.Forms
             {
                 Logger.Error("Ошибка чтения сертификатов", ex);
 
-                MessageBox.Show(
+                UiMessageBox.Show(this,
                     $"Ошибка чтения сертификатов: {ex.Message}\n\n" +
                     $"Подробности: {Logger.CurrentLogPath}",
                     "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -101,7 +103,7 @@ namespace SbisEtrn.Forms
         {
             if (!(cmbCertificates.SelectedItem is CertificateInfo cert))
             {
-                MessageBox.Show("Выберите сертификат.",
+                UiMessageBox.Show(this, "Выберите сертификат.",
                     "Вход", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -110,7 +112,7 @@ namespace SbisEtrn.Forms
             {
                 Logger.Warn($"Сертификат недействителен: {cert.DisplayName}");
 
-                MessageBox.Show("Срок действия сертификата истёк или он ещё не вступил в силу.",
+                UiMessageBox.Show(this, "Срок действия сертификата истёк или он ещё не вступил в силу.",
                     "Вход", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -139,7 +141,7 @@ namespace SbisEtrn.Forms
             {
                 Logger.Error("Ошибка аутентификации", ex);
 
-                MessageBox.Show(
+                UiMessageBox.Show(this,
                     $"Не удалось войти: {ex.Message}\n\n" +
                     $"Подробности смотрите в логе:\n{Logger.CurrentLogPath}",
                     "Ошибка аутентификации",

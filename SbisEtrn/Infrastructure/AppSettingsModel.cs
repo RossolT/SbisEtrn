@@ -10,6 +10,7 @@
         public bool OnlyAwaitingFilter { get; set; } = false;
         public int DefaultPeriodDays { get; set; } = 7;
         public string CertificateContainerName { get; set; }
+        public string Theme { get; set; } = "Dark";
 
         public AppSettingsModel Clone()
         {
@@ -22,7 +23,8 @@
                 RememberLastFilter = RememberLastFilter,
                 OnlyAwaitingFilter = OnlyAwaitingFilter,
                 DefaultPeriodDays = DefaultPeriodDays,
-                CertificateContainerName = CertificateContainerName
+                CertificateContainerName = CertificateContainerName,
+                Theme = Theme
             };
         }
     }

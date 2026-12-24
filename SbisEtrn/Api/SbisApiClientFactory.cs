@@ -1,7 +1,5 @@
 ﻿using System;
-using System.Net;
-using System.Net.Http;
-using System.Net.Http.Headers;
+using SbisEtrn.Infrastructure;
 
 namespace SbisEtrn.Api
 {
@@ -12,20 +10,7 @@ namespace SbisEtrn.Api
             if (settings == null)
                 throw new ArgumentNullException(nameof(settings));
 
-            var handler = new HttpClientHandler
-            {
-                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-            };
-
-            var http = new HttpClient(handler)
-            {
-                Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds)
-            };
-
-            http.DefaultRequestHeaders.Accept.Add(
-                new MediaTypeWithQualityHeaderValue("application/json"));
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("SbisEtrn/1.0");
-
+            var http = HttpClientFactory.Create(settings.TimeoutSeconds);
             return new SbisApiClient(http, settings);
         }
     }

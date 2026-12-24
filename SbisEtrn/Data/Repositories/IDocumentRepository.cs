@@ -23,8 +23,16 @@ namespace SbisEtrn.Data.Repositories
         /// true — вернуть только документы, требующие действия с нашей стороны
         /// (StateCode не входит в список завершённых).
         /// </param>
+        /// <param name="organizationKey">Ключ текущей организации (INN:… / NAME:…).</param>
+        /// <param name="organizationName">
+        /// Полное наименование организации — для совместимости со старыми записями кэша.
+        /// </param>
         Task<IEnumerable<DocumentEntity>> GetFilteredAsync(
-            DateTime from, DateTime to, string addressMask, bool onlyAwaiting);
+            DateTime from, DateTime to, string addressMask, bool onlyAwaiting,
+            string organizationKey = null, string organizationName = null);
+
+        /// <summary>Получить список организаций, документы которых есть в кэше.</summary>
+        Task<IEnumerable<OrganizationEntity>> GetOrganizationsAsync();
 
         /// <summary>Получить документ по идентификатору.</summary>
         Task<DocumentEntity> GetByIdAsync(string id);
@@ -34,6 +42,12 @@ namespace SbisEtrn.Data.Repositories
 
         /// <summary>Обновить статус документа.</summary>
         Task UpdateStatusAsync(string id, string status);
+
+        /// <summary>
+        /// Обновить статус/состояние/этап перевозки у уже закэшированных
+        /// документов (инкрементальная синхронизация). Новые записи не создаются.
+        /// </summary>
+        Task<int> UpdateFromChangesAsync(IEnumerable<DocumentEntity> documents);
 
         /// <summary>Удалить все документы и кэш XML.</summary>
         Task ClearAsync();

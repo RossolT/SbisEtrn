@@ -14,7 +14,7 @@ namespace SbisEtrn.Data.Repositories
 
         private static readonly int[] CompletedStateCodes = { 4, 7 };
 
-        // 25 колонок — ровно столько же параметров в VALUES.
+        // 27 колонок — ровно столько же параметров в VALUES.
         private const string SelectColumns = @"
             Id, Number, DocumentDate, Status, StateCode, Contractor,
             ContractorInn, DeliveryAddress, Direction, LastSyncUtc,
@@ -22,7 +22,7 @@ namespace SbisEtrn.Data.Repositories
             CarrierName, CarrierInn, Kind, XmlCachedUtc,
             TransportCode, TransportPhase, TransportTransition,
             PackageCount, GrossWeight, CargoName,
-            OurOrganizationFullName, PdfLink, DocumentUrl";
+            OurOrganizationFullName, OurOrganizationKey, PdfLink, DocumentUrl";
 
         private readonly SbisEtrnDbContext _context;
 
@@ -42,12 +42,12 @@ namespace SbisEtrn.Data.Repositories
             => GetFilteredAsync(DateTime.MinValue, DateTime.MaxValue, addressMask, false);
 
         public Task<IEnumerable<DocumentEntity>> GetFilteredAsync(
-            DateTime from, DateTime to, string addressMask, bool onlyAwaiting)
+            DateTime from, DateTime to, string addressMask, bool onlyAwaiting,
+            string organizationKey = null, string organizationName = null)
         {
-            return Task.Run<IEnumerable<DocumentEntity>>(() =>
+            return _context.ExecuteAsync<IEnumerable<DocumentEntity>>(conn =>
             {
                 var result = new List<DocumentEntity>();
-                var conn = _context.GetConnection();
 
                 var sql = "SELECT " + SelectColumns + " FROM Documents WHERE 1=1";
 
@@ -61,6 +61,14 @@ namespace SbisEtrn.Data.Repositories
                     var placeholders = string.Join(", ",
                         CompletedStateCodes.Select((_, i) => "@sc" + i));
                     sql += $" AND StateCode NOT IN ({placeholders})";
+                }
+
+                if (!string.IsNullOrWhiteSpace(organizationKey))
+                {
+                    sql += " AND (OurOrganizationKey = @orgKey";
+                    if (!string.IsNullOrWhiteSpace(organizationName))
+                        sql += " OR OurOrganizationFullName = @orgName";
+                    sql += ")";
                 }
 
                 sql += " ORDER BY DocumentDate DESC";
@@ -78,6 +86,13 @@ namespace SbisEtrn.Data.Repositories
                     {
                         for (int i = 0; i < CompletedStateCodes.Length; i++)
                             cmd.Parameters.AddWithValue("@sc" + i, CompletedStateCodes[i]);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(organizationKey))
+                    {
+                        cmd.Parameters.AddWithValue("@orgKey", organizationKey.Trim());
+                        if (!string.IsNullOrWhiteSpace(organizationName))
+                            cmd.Parameters.AddWithValue("@orgName", organizationName.Trim());
                     }
 
                     using (var reader = cmd.ExecuteReader())
@@ -109,9 +124,8 @@ namespace SbisEtrn.Data.Repositories
             if (string.IsNullOrWhiteSpace(id))
                 throw new ArgumentException("Не указан идентификатор документа.", nameof(id));
 
-            return Task.Run(() =>
+            return _context.ExecuteAsync<DocumentEntity>(conn =>
             {
-                var conn = _context.GetConnection();
                 var sql = "SELECT " + SelectColumns + " FROM Documents WHERE Id = @id";
 
                 using (var cmd = new SQLiteCommand(sql, conn))
@@ -123,24 +137,104 @@ namespace SbisEtrn.Data.Repositories
             });
         }
 
+        public Task<IEnumerable<OrganizationEntity>> GetOrganizationsAsync()
+        {
+            return _context.ExecuteAsync<IEnumerable<OrganizationEntity>>(conn =>
+            {
+                var rows = new List<OrganizationEntity>();
+                const string sql = @"
+SELECT OurOrganizationKey, OurOrganizationFullName, COUNT(*) AS Cnt
+FROM Documents
+WHERE OurOrganizationKey IS NOT NULL AND TRIM(OurOrganizationKey) <> ''
+GROUP BY OurOrganizationKey, OurOrganizationFullName";
+
+                using (var cmd = new SQLiteCommand(sql, conn))
+                using (var reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        rows.Add(new OrganizationEntity
+                        {
+                            Key = (reader["OurOrganizationKey"] as string)?.Trim(),
+                            Name = (reader["OurOrganizationFullName"] as string)?.Trim(),
+                            DocumentsCount = reader["Cnt"] != DBNull.Value
+                                ? Convert.ToInt32(reader["Cnt"])
+                                : 0
+                        });
+                    }
+                }
+
+                // В кэше могут встретиться старые записи с ключом NAME: и новые
+                // с ключом INN:, относящиеся к одной организации. Объединяем их
+                // по полному наименованию, отдавая предпочтение ключу с ИНН.
+                var result = rows
+                    .Where(r => r.Key.StartsWith("INN:", StringComparison.OrdinalIgnoreCase))
+                    .GroupBy(r => r.Key, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => new OrganizationEntity
+                    {
+                        Key = g.First().Key,
+                        Name = g.Select(r => r.Name)
+                            .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n))
+                            ?? g.First().Key,
+                        DocumentsCount = g.Sum(r => r.DocumentsCount)
+                    })
+                    .ToList();
+
+                var legacyGroups = rows
+                    .Where(r => !r.Key.StartsWith("INN:", StringComparison.OrdinalIgnoreCase))
+                    .GroupBy(r => r.Key, StringComparer.OrdinalIgnoreCase);
+
+                foreach (var g in legacyGroups)
+                {
+                    var key = g.First().Key;
+                    var name = g.Select(r => r.Name)
+                        .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+                    int count = g.Sum(r => r.DocumentsCount);
+
+                    var merged = !string.IsNullOrWhiteSpace(name)
+                        ? result.FirstOrDefault(o => string.Equals(
+                            (o.Name ?? string.Empty).Trim(), name.Trim(),
+                            StringComparison.OrdinalIgnoreCase))
+                        : null;
+
+                    if (merged != null)
+                    {
+                        merged.DocumentsCount += count;
+                    }
+                    else
+                    {
+                        result.Add(new OrganizationEntity
+                        {
+                            Key = key,
+                            Name = name ?? key,
+                            DocumentsCount = count
+                        });
+                    }
+                }
+
+                return result
+                    .OrderBy(o => o.Name, StringComparer.CurrentCultureIgnoreCase)
+                    .ToList();
+            });
+        }
+
         // ================================================================
-        // Запись — 25 колонок / 25 параметров
+        // Запись — 27 колонок / 27 параметров
         // ================================================================
 
         public Task UpsertRangeAsync(IEnumerable<DocumentEntity> documents)
         {
             if (documents == null) throw new ArgumentNullException(nameof(documents));
 
-            return Task.Run(() =>
+            return _context.ExecuteAsync(conn =>
             {
-                var conn = _context.GetConnection();
                 using (var tx = conn.BeginTransaction())
                 {
                     foreach (var doc in documents)
                     {
                         if (doc == null || string.IsNullOrWhiteSpace(doc.Id)) continue;
 
-                        // 25 колонок
+                        // 27 колонок
                         const string sql = @"
 INSERT INTO Documents
     (Id, Number, DocumentDate, Status, StateCode, Contractor, ContractorInn,
@@ -149,7 +243,7 @@ INSERT INTO Documents
      Kind, XmlCachedUtc,
      TransportCode, TransportPhase, TransportTransition,
      PackageCount, GrossWeight, CargoName,
-     OurOrganizationFullName, PdfLink, DocumentUrl)
+     OurOrganizationFullName, OurOrganizationKey, PdfLink, DocumentUrl)
 VALUES
     (@id, @num, @date, @status, @scode, @contr, @inn,
      @addr, @dir, @sync,
@@ -157,7 +251,7 @@ VALUES
      @kind, @xcached,
      @tcode, @tphase, @ttrans,
      @pcount, @gweight, @cname,
-     @ourorg, @pdflink, @docurl)
+     @ourorg, @orgkey, @pdflink, @docurl)
 ON CONFLICT(Id) DO UPDATE SET
     Number                   = COALESCE(excluded.Number, Documents.Number),
     DocumentDate             = COALESCE(excluded.DocumentDate, Documents.DocumentDate),
@@ -183,13 +277,14 @@ ON CONFLICT(Id) DO UPDATE SET
     GrossWeight              = COALESCE(excluded.GrossWeight, Documents.GrossWeight),
     CargoName                = COALESCE(excluded.CargoName, Documents.CargoName),
     OurOrganizationFullName  = COALESCE(excluded.OurOrganizationFullName, Documents.OurOrganizationFullName),
+    OurOrganizationKey       = COALESCE(excluded.OurOrganizationKey, Documents.OurOrganizationKey),
     PdfLink                  = COALESCE(excluded.PdfLink, Documents.PdfLink),
     DocumentUrl              = COALESCE(excluded.DocumentUrl, Documents.DocumentUrl),
     LastSyncUtc              = excluded.LastSyncUtc;";
 
                         using (var cmd = new SQLiteCommand(sql, conn, tx))
                         {
-                            // 25 параметров — ровно по порядку колонок.
+                            // 27 параметров — ровно по порядку колонок.
                             cmd.Parameters.AddWithValue("@id", doc.Id);
                             cmd.Parameters.AddWithValue("@num", (object)doc.Number ?? DBNull.Value);
                             cmd.Parameters.AddWithValue("@date",
@@ -224,6 +319,8 @@ ON CONFLICT(Id) DO UPDATE SET
                             cmd.Parameters.AddWithValue("@cname", (object)doc.CargoName ?? DBNull.Value);
                             cmd.Parameters.AddWithValue("@ourorg",
                                 (object)doc.OurOrganizationFullName ?? DBNull.Value);
+                            cmd.Parameters.AddWithValue("@orgkey",
+                                (object)doc.OurOrganizationKey ?? DBNull.Value);
                             cmd.Parameters.AddWithValue("@pdflink",
                                 (object)doc.PdfLink ?? DBNull.Value);
                             cmd.Parameters.AddWithValue("@docurl", (object)doc.DocumentUrl ?? DBNull.Value);
@@ -240,9 +337,8 @@ ON CONFLICT(Id) DO UPDATE SET
             if (string.IsNullOrWhiteSpace(id))
                 throw new ArgumentException("Не указан идентификатор документа.", nameof(id));
 
-            return Task.Run(() =>
+            return _context.ExecuteAsync(conn =>
             {
-                var conn = _context.GetConnection();
                 const string sql = @"UPDATE Documents
                                      SET Status = @status, LastSyncUtc = @sync
                                      WHERE Id = @id";
@@ -258,11 +354,69 @@ ON CONFLICT(Id) DO UPDATE SET
             });
         }
 
+        /// <summary>
+        /// Обновить у уже закэшированных документов сведения об изменении
+        /// (статус, код состояния, этап перевозки). Новые записи не создаются:
+        /// документы, отсутствующие в кэше, будут загружены полной синхронизацией.
+        /// </summary>
+        /// <returns>Количество фактически обновлённых записей.</returns>
+        public Task<int> UpdateFromChangesAsync(IEnumerable<DocumentEntity> documents)
+        {
+            if (documents == null) throw new ArgumentNullException(nameof(documents));
+
+            return _context.ExecuteAsync(conn =>
+            {
+                var list = documents
+                    .Where(d => d != null && !string.IsNullOrWhiteSpace(d.Id))
+                    .ToList();
+                if (list.Count == 0) return 0;
+
+                const string sql = @"
+UPDATE Documents
+SET Number                  = COALESCE(@num, Number),
+    Status                  = COALESCE(@status, Status),
+    StateCode               = CASE WHEN @scode <> 0 THEN @scode ELSE StateCode END,
+    TransportCode           = COALESCE(@tcode, TransportCode),
+    TransportPhase          = COALESCE(@tphase, TransportPhase),
+    TransportTransition     = COALESCE(@ttrans, TransportTransition),
+    OurOrganizationFullName = COALESCE(@ourorg, OurOrganizationFullName),
+    OurOrganizationKey      = COALESCE(@orgkey, OurOrganizationKey),
+    LastSyncUtc             = @sync
+WHERE Id = @id;";
+
+                int updated = 0;
+                using (var tx = conn.BeginTransaction())
+                {
+                    foreach (var doc in list)
+                    {
+                        using (var cmd = new SQLiteCommand(sql, conn, tx))
+                        {
+                            cmd.Parameters.AddWithValue("@id", doc.Id);
+                            cmd.Parameters.AddWithValue("@num", (object)doc.Number ?? DBNull.Value);
+                            cmd.Parameters.AddWithValue("@status", (object)doc.Status ?? DBNull.Value);
+                            cmd.Parameters.AddWithValue("@scode", doc.StateCode);
+                            cmd.Parameters.AddWithValue("@tcode", (object)doc.TransportCode ?? DBNull.Value);
+                            cmd.Parameters.AddWithValue("@tphase", (object)doc.TransportPhase ?? DBNull.Value);
+                            cmd.Parameters.AddWithValue("@ttrans", (object)doc.TransportTransition ?? DBNull.Value);
+                            cmd.Parameters.AddWithValue("@ourorg", (object)doc.OurOrganizationFullName ?? DBNull.Value);
+                            cmd.Parameters.AddWithValue("@orgkey", (object)doc.OurOrganizationKey ?? DBNull.Value);
+                            cmd.Parameters.AddWithValue("@sync",
+                                doc.LastSyncUtc == DateTime.MinValue
+                                    ? DateTime.UtcNow.ToString(DateFormat, CultureInfo.InvariantCulture)
+                                    : doc.LastSyncUtc.ToString(DateFormat, CultureInfo.InvariantCulture));
+                            updated += cmd.ExecuteNonQuery();
+                        }
+                    }
+                    tx.Commit();
+                }
+                return updated;
+            });
+        }
+
         public Task ClearAsync()
         {
-            return Task.Run(() =>
+            return _context.ExecuteAsync(conn =>
             {
-                var conn = _context.GetConnection();
                 using (var cmd = new SQLiteCommand(
                     "DELETE FROM Documents; DELETE FROM XmlCache;", conn))
                 {
@@ -280,9 +434,8 @@ ON CONFLICT(Id) DO UPDATE SET
             if (string.IsNullOrWhiteSpace(documentId))
                 return Task.FromResult<XmlCacheEntity>(null);
 
-            return Task.Run(() =>
+            return _context.ExecuteAsync<XmlCacheEntity>(conn =>
             {
-                var conn = _context.GetConnection();
                 const string sql = @"SELECT DocumentId, FileName, SourceLink,
                                             XmlGzip, DownloadedUtc
                                      FROM XmlCache WHERE DocumentId = @id";
@@ -313,9 +466,8 @@ ON CONFLICT(Id) DO UPDATE SET
             if (string.IsNullOrWhiteSpace(cache.DocumentId))
                 throw new ArgumentException("Не указан идентификатор документа.", nameof(cache));
 
-            return Task.Run(() =>
+            return _context.ExecuteAsync(conn =>
             {
-                var conn = _context.GetConnection();
                 const string sql = @"
 INSERT INTO XmlCache (DocumentId, FileName, SourceLink, XmlGzip, DownloadedUtc)
 VALUES (@id, @name, @link, @data, @date)
@@ -344,9 +496,8 @@ ON CONFLICT(DocumentId) DO UPDATE SET
             if (string.IsNullOrWhiteSpace(documentId))
                 return Task.FromResult(false);
 
-            return Task.Run(() =>
+            return _context.ExecuteAsync(conn =>
             {
-                var conn = _context.GetConnection();
                 using (var cmd = new SQLiteCommand(
                     "SELECT 1 FROM XmlCache WHERE DocumentId = @id LIMIT 1;", conn))
                 {
@@ -357,7 +508,7 @@ ON CONFLICT(DocumentId) DO UPDATE SET
         }
 
         // ================================================================
-        // Маппинг — 25 колонок
+        // Маппинг — 27 колонок
         // ================================================================
 
         private static DocumentEntity Map(SQLiteDataReader r)
@@ -392,6 +543,7 @@ ON CONFLICT(DocumentId) DO UPDATE SET
                     ? (decimal?)Convert.ToDecimal(r["GrossWeight"]) : null,
                 CargoName = r["CargoName"] as string,
                 OurOrganizationFullName = r["OurOrganizationFullName"] as string,
+                OurOrganizationKey = r["OurOrganizationKey"] as string,
                 DocumentUrl = r["DocumentUrl"] as string,
                 PdfLink = r["PdfLink"] as string
             };

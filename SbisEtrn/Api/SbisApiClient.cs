@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.IO;
-using System.IO.Compression;
+using System.Globalization;
 using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography.Pkcs;
@@ -78,17 +77,18 @@ namespace SbisEtrn.Api
 
             using (var content = new StringContent(json, Encoding.UTF8, "application/json"))
             {
-                HttpResponseMessage httpResponse;
                 string body;
                 try
                 {
-                    httpResponse = await _http.PostAsync(_settings.AuthUrl, content)
-                        .ConfigureAwait(false);
-                    body = await httpResponse.Content.ReadAsStringAsync()
-                        .ConfigureAwait(false);
+                    using (var httpResponse = await _http.PostAsync(_settings.AuthUrl, content)
+                        .ConfigureAwait(false))
+                    {
+                        body = await httpResponse.Content.ReadAsStringAsync()
+                            .ConfigureAwait(false);
 
-                    Logger.Http(_settings.AuthMethodName, _settings.AuthUrl, json,
-                        (int)httpResponse.StatusCode, body);
+                        Logger.Http(_settings.AuthMethodName, _settings.AuthUrl, json,
+                            (int)httpResponse.StatusCode, body);
+                    }
                 }
                 catch (HttpRequestException ex)
                 {
@@ -253,34 +253,37 @@ namespace SbisEtrn.Api
                         return null;
                     }
 
-                    if (!response.IsSuccessStatusCode)
+                    using (response)
                     {
-                        Logger.Warn($"Загрузка XML вернула {(int)response.StatusCode} " +
-                                    $"({response.ReasonPhrase})");
-                        return null;
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            Logger.Warn($"Загрузка XML вернула {(int)response.StatusCode} " +
+                                        $"({response.ReasonPhrase})");
+                            return null;
+                        }
+
+                        byte[] rawBytes = await response.Content.ReadAsByteArrayAsync()
+                            .ConfigureAwait(false);
+
+                        string fileName = null;
+                        var disposition = response.Content.Headers.ContentDisposition;
+                        if (disposition != null)
+                            fileName = disposition.FileName?.Trim('"');
+
+                        string xml = DecodeXml(rawBytes, response);
+                        Logger.Debug($"XML (первые 200): " +
+                                     $"{xml.Substring(0, Math.Min(200, xml.Length))}");
+
+                        var result = new XmlDownloadResult
+                        {
+                            RawBytes = rawBytes,
+                            FileName = fileName,
+                            DecodedXml = xml,
+                            Data = SbisApiClientParser.Parse(xml)
+                        };
+
+                        return result;
                     }
-
-                    byte[] rawBytes = await response.Content.ReadAsByteArrayAsync()
-                        .ConfigureAwait(false);
-
-                    string fileName = null;
-                    var disposition = response.Content.Headers.ContentDisposition;
-                    if (disposition != null)
-                        fileName = disposition.FileName?.Trim('"');
-
-                    string xml = DecodeXml(rawBytes, response);
-                    Logger.Debug($"XML (первые 200): " +
-                                 $"{xml.Substring(0, Math.Min(200, xml.Length))}");
-
-                    var result = new XmlDownloadResult
-                    {
-                        RawBytes = rawBytes,
-                        FileName = fileName,
-                        DecodedXml = xml,
-                        Data = SbisApiClientParser.Parse(xml)
-                    };
-
-                    return result;
                 }
             }
             catch (Exception ex)
@@ -726,9 +729,25 @@ namespace SbisEtrn.Api
                 {
                     var docId = (string)doc["Идентификатор"];
                     var docNumber = (string)doc["Номер"];
+                    var docDate = ParseApiDate(doc["Дата"]);
                     var docState = doc["Состояние"];
                     var docStateKod = docState != null ? (string)docState["Код"] : null;
                     var docStateNam = docState != null ? (string)docState["Название"] : null;
+                    var docTransportCodes = ParseTransportCodes(doc["КодПеревозки"]);
+
+                    OrganizationInfo org = null;
+                    var orgToken = doc["НашаОрганизация"];
+                    if (orgToken != null && orgToken.Type == JTokenType.Object)
+                    {
+                        try
+                        {
+                            org = orgToken.ToObject<OrganizationInfo>(serializer);
+                        }
+                        catch
+                        {
+                            // Организация не обязательна для обновления статуса.
+                        }
+                    }
 
                     var events = doc["Событие"] as JArray;
                     if (events == null) continue;
@@ -740,8 +759,12 @@ namespace SbisEtrn.Api
 
                         item.DocumentId = docId;
                         item.DocumentNumber = docNumber;
+                        item.DocumentDate = docDate;
                         item.DocumentStateCode = docStateKod;
                         item.DocumentStateName = docStateNam;
+                        item.DocumentOrganizationKey = org?.Key;
+                        item.DocumentOrganizationFullName = org?.FullName;
+                        item.TransportCodes = new List<TransportCode>(docTransportCodes);
 
                         response.Events.Add(item);
                     }
@@ -763,6 +786,48 @@ namespace SbisEtrn.Api
             response.NextEventId = last?.Id;
 
             return response;
+        }
+
+        /// <summary>
+        /// Разбирает массив "КодПеревозки" документа из ответа СБИС.СписокИзменений.
+        /// API может вернуть как массив, так и одиночный объект.
+        /// </summary>
+        private static List<TransportCode> ParseTransportCodes(JToken token)
+        {
+            var result = new List<TransportCode>();
+            if (token == null || token.Type == JTokenType.Null) return result;
+
+            var items = token is JArray array ? array : new JArray(token);
+            foreach (var item in items)
+            {
+                if (item == null || item.Type != JTokenType.Object) continue;
+
+                result.Add(new TransportCode
+                {
+                    Code = (string)item["Код"],
+                    TransitionName = (string)item["НазваниеПерехода"],
+                    PhaseName = (string)item["НазваниеФазы"],
+                    DateTimeRaw = (string)item["ДатаВремя"]
+                });
+            }
+
+            return result;
+        }
+
+        private static DateTime? ParseApiDate(JToken token)
+        {
+            var raw = token?.ToString();
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+
+            string[] formats = { "dd.MM.yyyy", "yyyy-MM-dd", "dd.MM.yyyy HH:mm:ss" };
+            if (DateTime.TryParseExact(raw.Trim(), formats, CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var exact))
+                return exact;
+
+            return DateTime.TryParse(raw.Trim(), CultureInfo.GetCultureInfo("ru-RU"),
+                DateTimeStyles.None, out var parsed)
+                ? parsed
+                : (DateTime?)null;
         }
 
         // ================================================================
@@ -794,16 +859,17 @@ namespace SbisEtrn.Api
                     content.Headers.Add("X-SBISSessionID", sessionId);
                 content.Headers.Add("X-API-Version", "2.3.1");
 
-                HttpResponseMessage httpResponse;
                 string body;
                 try
                 {
-                    httpResponse = await _http.PostAsync(url, content)
-                        .ConfigureAwait(false);
-                    body = await httpResponse.Content.ReadAsStringAsync()
-                        .ConfigureAwait(false);
-                    Logger.Http(method, url, json,
-                        (int)httpResponse.StatusCode, body);
+                    using (var httpResponse = await _http.PostAsync(url, content)
+                        .ConfigureAwait(false))
+                    {
+                        body = await httpResponse.Content.ReadAsStringAsync()
+                            .ConfigureAwait(false);
+                        Logger.Http(method, url, json,
+                            (int)httpResponse.StatusCode, body);
+                    }
                 }
                 catch (HttpRequestException ex)
                 {

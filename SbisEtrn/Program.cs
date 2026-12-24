@@ -37,24 +37,84 @@ namespace SbisEtrn
 
             try
             {
-                ConfigureServices();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Ошибка инициализации приложения: " + ex.Message,
-                    "SbisEtrn", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            using (var login = new LoginForm())
-            {
-                if (login.ShowDialog() != DialogResult.OK)
+                try
+                {
+                    ConfigureServices();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error("Ошибка инициализации приложения", ex);
+                    UiMessageBox.Show("Ошибка инициализации приложения: " + ex.Message,
+                        "SbisEtrn " + UiTheme.AppVersion, MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
                     return;
+                }
+
+                using (var login = new LoginForm())
+                {
+                    if (login.ShowDialog() != DialogResult.OK)
+                        return;
+                }
+
+                WebView2Warmup.WarmupInBackground();
+
+                using (var mainForm = new MainForm())
+                    Application.Run(mainForm);
             }
+            finally
+            {
+                CleanupServices();
+            }
+        }
 
-            WebView2Warmup.WarmupInBackground();
+        /// <summary>
+        /// Завершает сессию СБИС и освобождает ресурсы приложения при выходе.
+        /// </summary>
+        private static void CleanupServices()
+        {
+            try
+            {
+                var auth = AppServices.AuthService;
+                if (auth != null && auth.IsAuthenticated)
+                {
+                    try
+                    {
+                        var logoutTask = auth.LogoutAsync();
+                        if (!logoutTask.Wait(TimeSpan.FromSeconds(5)))
+                            Logger.Warn("Завершение сессии СБИС не уложилось в 5 секунд.");
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Warn($"Ошибка завершения сессии СБИС: {ex.Message}");
+                    }
+                }
+            }
+            finally
+            {
+                try
+                {
+                    (AppServices.ApiClient as IDisposable)?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"Ошибка освобождения API-клиента: {ex.Message}");
+                }
 
-            Application.Run(new MainForm());
+                try
+                {
+                    AppServices.DbContext?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn($"Ошибка закрытия базы данных: {ex.Message}");
+                }
+
+                AppServices.ApiClient = null;
+                AppServices.DbContext = null;
+
+                Logger.Info("========== Приложение завершено ==========");
+                Logger.Shutdown();
+            }
         }
 
         private static void ConfigureServices()
@@ -76,6 +136,11 @@ namespace SbisEtrn
             // 3. Сервис настроек.
             AppServices.SettingsService = new AppSettingsService(AppServices.SettingsRepository);
             AppServices.SettingsService.LoadAsync().GetAwaiter().GetResult();
+
+            // 3.1. Тема оформления (тёмная по умолчанию).
+            UiTheme.Initialize(!string.Equals(
+                AppServices.SettingsService.Current.Theme, "Light",
+                StringComparison.OrdinalIgnoreCase));
 
             // 4. API-клиент.
             var apiSettings = new SbisApiSettings

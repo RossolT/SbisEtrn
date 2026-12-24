@@ -1,10 +1,14 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using SbisEtrn.Data.Entities;
 using SbisEtrn.Helpers;
+using SbisEtrn.Infrastructure;
 using SbisEtrn.Services;
 using SemaphoreSlim = System.Threading.SemaphoreSlim;
 
@@ -15,18 +19,35 @@ namespace SbisEtrn.Forms
         private List<DocumentEntity> _documents = new List<DocumentEntity>();
         private readonly Timer _autoSyncTimer;
         private readonly SemaphoreSlim _syncLock = new SemaphoreSlim(1, 1);
+        private readonly System.Drawing.Icon _appIcon;
 
-        private DocumentViewerForm _viewerForm;
+        // ---- Текущая организация (для фильтрации накладных) ----
+        private bool _loadingOrganizations;
+        private bool _initialized;
+        private string _selectedOrganizationKey;
+        private string _selectedOrganizationName;
+        private string _savedOrganizationKey;
+        private string _certificateInn;
 
         public MainForm()
         {
             InitializeComponent();
+            UiTheme.EnableDarkTitleBar(this);
 
-            this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(
-        System.Windows.Forms.Application.ExecutablePath);
+            _appIcon = System.Drawing.Icon.ExtractAssociatedIcon(
+                Application.ExecutablePath);
+            if (_appIcon != null)
+                Icon = _appIcon;
+
+            gridDocuments.CellPainting += GridDocuments_CellPainting;
+            gridDocuments.CellFormatting += GridDocuments_CellFormatting;
+            gridDocuments.Paint += GridDocuments_Paint;
+            gridDocuments.Resize += (s, e) => LayoutGridColumns();
 
             _autoSyncTimer = new Timer { Interval = 5 * 60 * 1000 };
             _autoSyncTimer.Tick += async (s, e) => await AutoSyncAsync();
+
+            UpdateThemeButton();
         }
 
         // ================================================================
@@ -59,6 +80,12 @@ namespace SbisEtrn.Forms
             btnSettings.Enabled = !busy;
             btnDetails.Enabled = !busy;
             gridDocuments.Enabled = !busy;
+            cmbOrganization.Enabled = !busy;
+            dtpFrom.Enabled = !busy;
+            dtpTo.Enabled = !busy;
+            txtDeliveryAddress.Enabled = !busy;
+            chkRememberFilter.Enabled = !busy;
+            chkOnlyAwaiting.Enabled = !busy;
 
             if (busy && !string.IsNullOrWhiteSpace(message))
                 SetStatus(message);
@@ -89,10 +116,184 @@ namespace SbisEtrn.Forms
 
             chkOnlyAwaiting.Checked = settings.OnlyAwaitingFilter;
 
+            await InitializeOrganizationsAsync();
+            _initialized = true;
+
             await LoadFromCacheAsync();
             await SyncIfNeededAsync(force: _documents.Count == 0);
 
             _autoSyncTimer.Start();
+        }
+
+        // ================================================================
+        // Текущая организация
+        // ================================================================
+
+        /// <summary>
+        /// Определяет организацию, документы которой показывать при старте:
+        /// сохранённый ранее выбор для сертификата → ИНН из сертификата → первая
+        /// организация в кэше.
+        /// </summary>
+        private async Task InitializeOrganizationsAsync()
+        {
+            var settings = Program.AppServices.SettingsService.Current;
+            string thumbprint = settings.CertificateThumbprint;
+
+            try
+            {
+                _savedOrganizationKey = await Program.AppServices.SettingsService
+                    .GetOrganizationKeyForCertificateAsync(thumbprint)
+                    .ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Не удалось прочитать выбранную организацию: {ex.Message}");
+            }
+
+            try
+            {
+                _certificateInn = CertificateHelper.GetCertificateInn(thumbprint);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Не удалось получить ИНН из сертификата: {ex.Message}");
+            }
+
+            await RefreshOrganizationsAsync();
+        }
+
+        /// <summary>
+        /// Обновляет выпадающий список организаций по локальному кэшу,
+        /// сохраняя текущий выбор (если организация ещё присутствует).
+        /// </summary>
+        private async Task RefreshOrganizationsAsync()
+        {
+            List<OrganizationEntity> organizations;
+            try
+            {
+                organizations = (await Program.AppServices.DocumentService
+                    .GetOrganizationsAsync().ConfigureAwait(true)).ToList();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Не удалось получить список организаций: {ex.Message}");
+                organizations = new List<OrganizationEntity>();
+            }
+
+            string targetKey = !string.IsNullOrWhiteSpace(_selectedOrganizationKey)
+                ? _selectedOrganizationKey
+                : _savedOrganizationKey;
+
+            var selected = FindOrganization(organizations, targetKey);
+
+            if (selected == null && !string.IsNullOrWhiteSpace(_certificateInn))
+            {
+                selected = organizations.FirstOrDefault(o =>
+                    string.Equals(o.Key, "INN:" + _certificateInn,
+                        StringComparison.OrdinalIgnoreCase));
+            }
+
+            if (selected == null && organizations.Count > 0)
+                selected = organizations[0];
+
+            _loadingOrganizations = true;
+            try
+            {
+                cmbOrganization.DataSource = null;
+                cmbOrganization.DisplayMember = nameof(OrganizationEntity.DisplayName);
+                cmbOrganization.ValueMember = nameof(OrganizationEntity.Key);
+                cmbOrganization.DataSource = organizations;
+
+                if (selected != null)
+                {
+                    int index = organizations.FindIndex(o =>
+                        string.Equals(o.Key, selected.Key, StringComparison.OrdinalIgnoreCase));
+                    if (index >= 0) cmbOrganization.SelectedIndex = index;
+                }
+            }
+            finally
+            {
+                _loadingOrganizations = false;
+            }
+
+            if (selected != null)
+            {
+                _selectedOrganizationKey = selected.Key;
+                _selectedOrganizationName = selected.Name;
+
+                if (!string.Equals(_savedOrganizationKey, selected.Key,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    _savedOrganizationKey = selected.Key;
+                    await TrySaveOrganizationSelectionAsync(selected.Key)
+                        .ConfigureAwait(true);
+                }
+
+                Logger.Info($"Текущая организация: {selected.Name} ({selected.Key}), " +
+                            $"документов: {selected.DocumentsCount}");
+            }
+            else
+            {
+                _selectedOrganizationKey = null;
+                _selectedOrganizationName = null;
+                Logger.Info("Организации в кэше не найдены — фильтр по организации не применяется.");
+            }
+        }
+
+        private static OrganizationEntity FindOrganization(
+            List<OrganizationEntity> organizations, string key)
+        {
+            if (string.IsNullOrWhiteSpace(key) || organizations == null) return null;
+
+            string trimmed = key.Trim();
+            var byKey = organizations.FirstOrDefault(o =>
+                string.Equals(o.Key, trimmed, StringComparison.OrdinalIgnoreCase));
+            if (byKey != null) return byKey;
+
+            // Старый ключ NAME:… может соответствовать организации с ключом INN:…
+            if (trimmed.StartsWith("NAME:", StringComparison.OrdinalIgnoreCase))
+            {
+                string name = trimmed.Substring(5).Trim();
+                return organizations.FirstOrDefault(o =>
+                    string.Equals((o.Name ?? string.Empty).Trim(), name,
+                        StringComparison.OrdinalIgnoreCase));
+            }
+
+            return null;
+        }
+
+        private async Task TrySaveOrganizationSelectionAsync(string organizationKey)
+        {
+            try
+            {
+                string thumbprint = Program.AppServices.SettingsService
+                    .Current.CertificateThumbprint;
+                await Program.AppServices.SettingsService
+                    .SaveOrganizationKeyForCertificateAsync(thumbprint, organizationKey)
+                    .ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Не удалось сохранить выбор организации: {ex.Message}");
+            }
+        }
+
+        private async void cmbOrganization_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (_loadingOrganizations) return;
+            if (!(cmbOrganization.SelectedItem is OrganizationEntity org)) return;
+            if (string.Equals(org.Key, _selectedOrganizationKey,
+                    StringComparison.OrdinalIgnoreCase))
+                return;
+
+            _selectedOrganizationKey = org.Key;
+            _selectedOrganizationName = org.Name;
+            _savedOrganizationKey = org.Key;
+
+            Logger.Info($"--- Выбрана организация: {org.Name} ({org.Key}) ---");
+
+            await TrySaveOrganizationSelectionAsync(org.Key);
+            await LoadFromCacheAsync();
         }
 
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
@@ -100,12 +301,6 @@ namespace SbisEtrn.Forms
             Logger.Info("========== MainForm закрывается ==========");
             _autoSyncTimer.Stop();
             SaveFilterIfNeeded();
-
-            if (_viewerForm != null && !_viewerForm.IsDisposed)
-            {
-                _viewerForm.Close();
-                _viewerForm = null;
-            }
         }
 
         // ================================================================
@@ -114,6 +309,8 @@ namespace SbisEtrn.Forms
 
         private async void chkOnlyAwaiting_CheckedChanged(object sender, EventArgs e)
         {
+            if (!_initialized) return;
+
             Logger.Info($"--- Фильтр «Только ожидающие»: " +
                         $"{chkOnlyAwaiting.Checked} ---");
             await LoadFromCacheAsync();
@@ -132,16 +329,19 @@ namespace SbisEtrn.Forms
                 bool onlyAwaiting = chkOnlyAwaiting.Checked;
 
                 Logger.Info($"--- Загрузка из локального кэша " +
-                            $"(фильтр='{addressMask}', только ожидающие={onlyAwaiting}) ---");
+                            $"(организация='{_selectedOrganizationName ?? "все"}', " +
+                            $"фильтр='{addressMask}', только ожидающие={onlyAwaiting}) ---");
 
                 var docs = await Program.AppServices.DocumentService.GetFromCacheAsync(
                     dtpFrom.Value.Date, dtpTo.Value.Date.EndOfDay(),
-                    addressMask, onlyAwaiting);
+                    addressMask, onlyAwaiting,
+                    _selectedOrganizationKey, _selectedOrganizationName);
 
                 _documents = docs.ToList();
                 Logger.Info($"Загружено из кэша: {_documents.Count} документов");
 
                 BindGrid();
+                UpdateUpdatedTime();
                 SetStatus($"Загружено из кэша: {_documents.Count}");
             }
             catch (Exception ex)
@@ -159,6 +359,7 @@ namespace SbisEtrn.Forms
                 return;
             }
 
+            Exception syncError = null;
             try
             {
                 SetBusy(true, "Синхронизация с СБИС...");
@@ -171,6 +372,7 @@ namespace SbisEtrn.Forms
                 {
                     Logger.Info($"Синхронизация завершена. Получено: {count}");
                     SetStatus($"Синхронизация завершена: получено {count} документов");
+                    await RefreshOrganizationsAsync();
                     await LoadFromCacheAsync();
                 }
                 else
@@ -182,13 +384,16 @@ namespace SbisEtrn.Forms
             catch (Exception ex)
             {
                 Logger.Error("Ошибка синхронизации", ex);
-                ShowError("Ошибка синхронизации", ex);
+                syncError = ex;
             }
             finally
             {
                 SetBusy(false);
                 _syncLock.Release();
             }
+
+            if (syncError != null)
+                ShowError("Ошибка синхронизации", syncError);
         }
 
         private async Task AutoSyncAsync()
@@ -208,6 +413,7 @@ namespace SbisEtrn.Forms
                 {
                     Logger.Info($"Фоновая синхронизация: обновлено {count}");
                     SetStatus($"Обновлено: {count}");
+                    await RefreshOrganizationsAsync();
                     await LoadFromCacheAsync();
                 }
                 else
@@ -249,24 +455,271 @@ namespace SbisEtrn.Forms
             if (gridDocuments.Columns.Contains("Id"))
                 gridDocuments.Columns["Id"].Visible = false;
 
-            // Задаём относительные ширины (в % от общей ширины).
-            SetColumnWeight("Номер", 12);
-            SetColumnWeight("Дата", 7);
-            SetColumnWeight("Контрагент", 30);
-            SetColumnWeight("Перевозчик", 10);
-            SetColumnWeight("АдресДоставки", 22);
-            SetColumnWeight("Мест", 3);
-            SetColumnWeight("Фаза", 8);
-            SetColumnWeight("Статус", 8);
+            // Раскладываем колонки по ширине таблицы.
+            LayoutGridColumns();
+
+            // Заголовки — как в остальных приложениях: мелкими прописными.
+            foreach (DataGridViewColumn column in gridDocuments.Columns)
+            {
+                if (column.Visible)
+                    column.HeaderText = column.HeaderText.ToUpperInvariant();
+            }
+
+            // В подсказке к контрагенту — полное наименование.
+            if (gridDocuments.Columns.Contains("Контрагент"))
+            {
+                foreach (DataGridViewRow row in gridDocuments.Rows)
+                {
+                    var cell = row.Cells["Контрагент"];
+                    string full = Convert.ToString(cell.Value);
+                    if (!string.IsNullOrWhiteSpace(full))
+                        cell.ToolTipText = full.Trim();
+                }
+            }
+
+            if (gridDocuments.Columns.Contains("Мест"))
+            {
+                var cellStyle = gridDocuments.Columns["Мест"].DefaultCellStyle.Clone();
+                cellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+                gridDocuments.Columns["Мест"].DefaultCellStyle = cellStyle;
+            }
+
+            UpdateStats();
         }
 
-        private void SetColumnWeight(string columnName, int weight)
+        private void UpdateStats()
+        {
+            int total = _documents.Count;
+            int awaiting = _documents.Count(d => !IsFinalStatus(d.Status) && d.StateCode != 4 && d.StateCode != 7);
+
+            lblDocCount.Text = total == 1
+                ? "1 накладная"
+                : $"{total} накладных";
+            lblAwaitingCount.Text = $"Ожидают приёмки: {awaiting}";
+            lblCardCount.Text = total == 1
+                ? "1 документ"
+                : $"{total} документов";
+        }
+
+        private static bool IsFinalStatus(string status)
+        {
+            if (string.IsNullOrWhiteSpace(status)) return false;
+            string s = status.ToLowerInvariant();
+            return s.Contains("доставлен") || s.Contains("завершен") ||
+                   s.Contains("завершён") || s.Contains("выдан") ||
+                   s.Contains("успешно");
+        }
+
+        private void UpdateUpdatedTime()
+        {
+            lblUpdated.Text = "Обновлено: " + DateTime.Now.ToString("HH:mm:ss");
+        }
+
+        // ================================================================
+        // Отрисовка таблицы (цветные «пилюли» статуса и фазы)
+        // ================================================================
+
+        /// <summary>
+        /// Сокращает наименование контрагента в списке
+        /// (полное наименование остаётся в подсказке).
+        /// </summary>
+        private void GridDocuments_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            if (gridDocuments.Columns[e.ColumnIndex].Name != "Контрагент") return;
+
+            string full = Convert.ToString(e.Value);
+            if (string.IsNullOrWhiteSpace(full)) return;
+
+            string shortName = ShortNameFormatter.Shorten(full);
+            if (!string.Equals(shortName, full, StringComparison.Ordinal))
+            {
+                e.Value = shortName;
+                e.FormattingApplied = true;
+            }
+        }
+
+        /// <summary>
+        /// Рисует ровную нижнюю границу заголовков таблицы на всю ширину.
+        /// </summary>
+        private void GridDocuments_Paint(object sender, PaintEventArgs e)
+        {
+            int y = gridDocuments.ColumnHeadersHeight - 1;
+            if (y <= 0) return;
+
+            using (var pen = new Pen(UiTheme.Border))
+                e.Graphics.DrawLine(pen, 0, y, gridDocuments.ClientSize.Width, y);
+        }
+
+        private void GridDocuments_CellPainting(object sender, DataGridViewCellPaintingEventArgs e)
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+
+            string columnName = gridDocuments.Columns[e.ColumnIndex].Name;
+            if (columnName != "Статус" && columnName != "Фаза") return;
+
+            e.Paint(e.ClipBounds, DataGridViewPaintParts.Background |
+                                  DataGridViewPaintParts.Border);
+
+            string text = Convert.ToString(e.Value)?.Trim();
+            if (columnName == "Статус")
+            {
+                GetStatusColors(text, out Color bg, out Color fg, out Color dot);
+                DrawPill(e.Graphics, e.CellBounds, text, bg, fg, dot, true);
+            }
+            else
+            {
+                string phase = text?.ToLowerInvariant() ?? string.Empty;
+                if (phase.Contains("получен"))
+                {
+                    // Фаза, на которой подписывается документ — выделяем цветом.
+                    DrawPill(e.Graphics, e.CellBounds, text, UiTheme.WarningBg,
+                        UiTheme.Warning, UiTheme.Warning, true);
+                }
+                else
+                {
+                    DrawPill(e.Graphics, e.CellBounds, text, UiTheme.NeutralBg,
+                        UiTheme.NeutralText, Color.Empty, false);
+                }
+            }
+
+            e.Handled = true;
+        }
+
+        private static void GetStatusColors(string status, out Color bg, out Color fg, out Color dot)
+        {
+            bg = UiTheme.NeutralBg;
+            fg = UiTheme.NeutralText;
+            dot = UiTheme.Info;
+
+            if (string.IsNullOrWhiteSpace(status)) return;
+
+            string s = status.ToLowerInvariant();
+
+            if (s.Contains("доставлен") || s.Contains("завершен") ||
+                s.Contains("завершён") || s.Contains("выдан") ||
+                s.Contains("успешно"))
+            {
+                bg = UiTheme.SuccessBg;
+                fg = UiTheme.Success;
+                dot = UiTheme.Success;
+            }
+            else if (s.Contains("отправ") || s.Contains("пересыл") ||
+                     s.Contains("роуминг") || s.Contains("гис"))
+            {
+                bg = UiTheme.WarningBg;
+                fg = UiTheme.Warning;
+                dot = UiTheme.Warning;
+            }
+            else if (s.Contains("обработке") || s.Contains("получение") ||
+                     s.Contains("приемк") || s.Contains("приёмк"))
+            {
+                bg = UiTheme.InfoBg;
+                fg = UiTheme.Info;
+                dot = UiTheme.Info;
+            }
+        }
+
+        private static void DrawPill(Graphics g, Rectangle cellBounds, string text,
+            Color bg, Color fg, Color dot, bool withDot)
+        {
+            // Graphics у DataGridView общий для всех ячеек: обязательно
+            // возвращаем режим сглаживания, иначе он остаётся AntiAlias и
+            // границы строк начинают «подмешивать» старую картинку из буфера.
+            var savedSmoothing = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            try
+            {
+                DrawPillCore(g, cellBounds, text, bg, fg, dot, withDot);
+            }
+            finally
+            {
+                g.SmoothingMode = savedSmoothing;
+            }
+        }
+
+        private static void DrawPillCore(Graphics g, Rectangle cellBounds, string text,
+            Color bg, Color fg, Color dot, bool withDot)
+        {
+            string display = string.IsNullOrWhiteSpace(text) ? "—" : text.Trim();
+            var textSize = UiTheme.MeasureText(g, display, UiTheme.PillFont);
+
+            int paddingX = 9;
+            int dotW = withDot ? 5 + 6 : 0;
+            int pillHeight = 20;
+            int maxWidth = Math.Max(20, cellBounds.Width - 14);
+            int pillWidth = Math.Min(maxWidth, paddingX * 2 + dotW + textSize.Width);
+
+            int x = cellBounds.X + 8;
+            int y = cellBounds.Y + (cellBounds.Height - pillHeight) / 2;
+            var pillRect = new Rectangle(x, y, Math.Max(12, pillWidth), pillHeight);
+
+            using (var path = UiTheme.RoundedRect(pillRect, pillHeight / 2f))
+            using (var brush = new SolidBrush(bg))
+                g.FillPath(brush, path);
+
+            int textX = x + paddingX;
+            if (withDot)
+            {
+                var dotRect = new RectangleF(textX, y + (pillHeight - 5f) / 2f, 5f, 5f);
+                using (var dotBrush = new SolidBrush(dot))
+                    g.FillEllipse(dotBrush, dotRect);
+                textX += 10;
+            }
+
+            int textWidth = Math.Max(0, pillRect.Right - paddingX - textX);
+            var textRect = new Rectangle(textX, y, textWidth, pillHeight);
+            TextRenderer.DrawText(g, display, UiTheme.PillFont, textRect, fg,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding |
+                TextFormatFlags.SingleLine);
+        }
+
+        /// <summary>
+        /// Раскладывает колонки по ширине таблицы: служебные колонки —
+        /// фиксированной ширины, остальное место делится между контрагентом,
+        /// перевозчиком и адресом доставки.
+        /// </summary>
+        private void LayoutGridColumns()
+        {
+            if (gridDocuments.Columns.Count == 0) return;
+
+            // Запас под вертикальную полосу прокрутки, чтобы не появлялась
+            // горизонтальная.
+            int width = gridDocuments.ClientSize.Width - 18;
+            if (width < 620) width = 620;
+
+            const int numberW = 96;
+            const int dateW = 90;
+            const int placesW = 62;
+            const int phaseW = 144;
+            const int statusW = 118;
+
+            int flexible = width - (numberW + dateW + placesW + phaseW + statusW);
+            if (flexible < 330) flexible = 330;
+
+            int contractor = (int)Math.Round(flexible * 0.50);
+            int carrier = (int)Math.Round(flexible * 0.24);
+            int address = flexible - contractor - carrier;
+
+            SetColumnWidth("Номер", numberW);
+            SetColumnWidth("Дата", dateW);
+            SetColumnWidth("Контрагент", contractor);
+            SetColumnWidth("Перевозчик", carrier);
+            SetColumnWidth("АдресДоставки", address);
+            SetColumnWidth("Мест", placesW);
+            SetColumnWidth("Фаза", phaseW);
+            SetColumnWidth("Статус", statusW);
+        }
+
+        private void SetColumnWidth(string columnName, int width)
         {
             if (!gridDocuments.Columns.Contains(columnName)) return;
 
             var col = gridDocuments.Columns[columnName];
-            col.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-            col.FillWeight = weight;
+            col.AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            col.MinimumWidth = 20;
+            col.Width = width;
         }
 
         private DocumentEntity GetSelected()
@@ -306,7 +759,7 @@ namespace SbisEtrn.Forms
             var doc = GetSelected();
             if (doc == null)
             {
-                MessageBox.Show("Выберите документ в списке.",
+                UiMessageBox.Show(this, "Выберите документ в списке.",
                     "Просмотр", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -353,229 +806,64 @@ namespace SbisEtrn.Forms
             var doc = GetSelected();
             if (doc == null)
             {
-                MessageBox.Show("Выберите документ для приемки.",
-                    "Приемка", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                UiMessageBox.Show(this, "Выберите документ для приёмки.", "Приёмка",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            // ---- Диалог выбора действия ----
-            string action;
-            using (var dlg = new Form())
-            {
-                dlg.Text = $"Результат приёмки по №{doc.Number}";
-                dlg.ClientSize = new System.Drawing.Size(360, 140);
-                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
-                dlg.MaximizeBox = false;
-                dlg.MinimizeBox = false;
-                dlg.StartPosition = FormStartPosition.CenterParent;
-                dlg.Font = new System.Drawing.Font("Segoe UI", 9F);
+            string action = ShowAcceptanceActionDialog(doc);
+            if (string.IsNullOrEmpty(action)) return;
 
-                var rbOk = new RadioButton
-                {
-                    Text = "Получен",
-                    Checked = true,
-                    Location = new System.Drawing.Point(20, 20),
-                    AutoSize = true
-                };
-                var rbPart = new RadioButton
-                {
-                    Text = "Получен частично",
-                    Location = new System.Drawing.Point(20, 50),
-                    AutoSize = true
-                };
-                var btnOk = new Button
-                {
-                    Text = "OK",
-                    DialogResult = DialogResult.OK,
-                    Location = new System.Drawing.Point(160, 90),
-                    Size = new System.Drawing.Size(85, 30)
-                };
-                var btnCancel = new Button
-                {
-                    Text = "Отмена",
-                    DialogResult = DialogResult.Cancel,
-                    Location = new System.Drawing.Point(255, 90),
-                    Size = new System.Drawing.Size(85, 30)
-                };
-
-                dlg.Controls.AddRange(new Control[] { rbOk, rbPart, btnOk, btnCancel });
-                dlg.AcceptButton = btnOk;
-                dlg.CancelButton = btnCancel;
-
-                if (dlg.ShowDialog(this) != DialogResult.OK) return;
-
-                action = rbOk.Checked ? "Получен" : "Получен частично";
-            }
-
-            // ---- Диалог фактических данных приёмки ----
             var now = DateTime.Now;
+            var defaultArrival = now.AddMinutes(-15);
+            var defaultDeparture = now.AddMinutes(5);
             var data = new T3XmlBuilder.AcceptanceData
             {
                 Action = action,
-                ArrivalDateTime = now,
-                DepartureDateTime = now.AddMinutes(10),
+                ArrivalDateTime = defaultArrival,
+                DepartureDateTime = defaultDeparture,
                 AcceptanceDateTime = now,
                 AcceptedPackages = 0,
                 AcceptedGrossWeight = 0m,
                 StateComment = "ОК"
             };
 
-            bool askPackages = action == "Получен частично";
+            bool askPackages = action == T3XmlBuilder.ActionPartial;
 
-            using (var dlg = new Form())
+            // Для расчёта массы при частичной приёмке нужны исходные места и вес
+            // из Т1. Если в кэше документа их нет — пробуем прочитать из XML Т1.
+            int basePackages = doc.PackageCount ?? 0;
+            decimal baseGrossWeight = doc.GrossWeight ?? 0m;
+            if (askPackages && (basePackages <= 0 || baseGrossWeight <= 0m))
             {
-                dlg.Text = "Фактические данные приёмки";
-                dlg.ClientSize = new System.Drawing.Size(460, askPackages ? 320 : 200);
-                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
-                dlg.MaximizeBox = false;
-                dlg.MinimizeBox = false;
-                dlg.StartPosition = FormStartPosition.CenterParent;
-                dlg.Font = new System.Drawing.Font("Segoe UI", 9F);
-
-                int y = 15;
-
-                var lblArr = new Label
+                try
                 {
-                    Text = "Факт. прибытие ТС:",
-                    Location = new System.Drawing.Point(15, y),
-                    AutoSize = true
-                };
-                var dtpArr = new DateTimePicker
-                {
-                    Format = DateTimePickerFormat.Custom,
-                    CustomFormat = "dd.MM.yyyy HH:mm",
-                    Location = new System.Drawing.Point(220, y - 2),
-                    Size = new System.Drawing.Size(180, 23),
-                    Value = now
-                };
-                y += 35;
-
-                var lblDep = new Label
-                {
-                    Text = "Факт. убытие ТС:",
-                    Location = new System.Drawing.Point(15, y),
-                    AutoSize = true
-                };
-                var dtpDep = new DateTimePicker
-                {
-                    Format = DateTimePickerFormat.Custom,
-                    CustomFormat = "dd.MM.yyyy HH:mm",
-                    Location = new System.Drawing.Point(220, y - 2),
-                    Size = new System.Drawing.Size(180, 23),
-                    Value = now.AddMinutes(30)
-                };
-                y += 35;
-
-                NumericUpDown numPackages = null;
-                NumericUpDown numGross = null;
-                TextBox txtState = null;
-
-                if (askPackages)
-                {
-                    var lblPackages = new Label
+                    var t1 = await Program.AppServices.DocumentService
+                        .GetT1DataFromCacheAsync(doc.Id);
+                    if (t1 != null)
                     {
-                        Text = "Принято мест:",
-                        Location = new System.Drawing.Point(15, y),
-                        AutoSize = true
-                    };
-                    numPackages = new NumericUpDown
-                    {
-                        Location = new System.Drawing.Point(220, y - 2),
-                        Size = new System.Drawing.Size(120, 23),
-                        Minimum = 0,
-                        Maximum = 100000,
-                        Value = doc.PackageCount ?? 0
-                    };
-                    y += 35;
-
-                    var lblGross = new Label
-                    {
-                        Text = "Вес брутто, кг:",
-                        Location = new System.Drawing.Point(15, y),
-                        AutoSize = true
-                    };
-                    numGross = new NumericUpDown
-                    {
-                        Location = new System.Drawing.Point(220, y - 2),
-                        Size = new System.Drawing.Size(120, 23),
-                        Minimum = 0,
-                        Maximum = 1000000,
-                        DecimalPlaces = 3,
-                        Value = doc.GrossWeight ?? 0m
-                    };
-                    y += 35;
-
-                    var lblState = new Label
-                    {
-                        Text = "Состояние:",
-                        Location = new System.Drawing.Point(15, y),
-                        AutoSize = true
-                    };
-                    y += 22;
-                    txtState = new TextBox
-                    {
-                        Location = new System.Drawing.Point(15, y),
-                        Size = new System.Drawing.Size(425, 60),
-                        Multiline = true,
-                        Text = "Принято частично"
-                    };
-                    y += 70;
+                        if (basePackages <= 0 && t1.PackageCount > 0)
+                            basePackages = t1.PackageCount;
+                        if (baseGrossWeight <= 0m && t1.GrossWeight > 0m)
+                            baseGrossWeight = t1.GrossWeight;
+                    }
                 }
-
-                var btnOk2 = new Button
+                catch (Exception ex)
                 {
-                    Text = "OK",
-                    DialogResult = DialogResult.OK,
-                    Location = new System.Drawing.Point(250, y),
-                    Size = new System.Drawing.Size(90, 30)
-                };
-                var btnCancel2 = new Button
-                {
-                    Text = "Отмена",
-                    DialogResult = DialogResult.Cancel,
-                    Location = new System.Drawing.Point(350, y),
-                    Size = new System.Drawing.Size(90, 30)
-                };
-
-                dlg.Controls.Add(lblArr);
-                dlg.Controls.Add(dtpArr);
-                dlg.Controls.Add(lblDep);
-                dlg.Controls.Add(dtpDep);
-
-                if (askPackages)
-                {
-                    dlg.Controls.Add(numPackages);
-                    dlg.Controls.Add(numGross);
-                    dlg.Controls.Add(txtState);
-                }
-
-                dlg.Controls.Add(btnOk2);
-                dlg.Controls.Add(btnCancel2);
-                dlg.AcceptButton = btnOk2;
-                dlg.CancelButton = btnCancel2;
-
-                if (dlg.ShowDialog(this) != DialogResult.OK) return;
-
-                data.ArrivalDateTime = dtpArr.Value;
-                data.DepartureDateTime = dtpDep.Value;
-                data.AcceptanceDateTime = now;
-
-                if (askPackages)
-                {
-                    data.AcceptedPackages = (int)numPackages.Value;
-                    data.AcceptedGrossWeight = numGross.Value;
-                    data.StateComment = string.IsNullOrWhiteSpace(txtState.Text)
-                        ? "ОК"
-                        : txtState.Text.Trim();
+                    Logger.Warn($"Не удалось прочитать Т1 для расчёта массы: {ex.Message}");
                 }
             }
+
+            if (!ShowAcceptanceDataDialog(doc, askPackages, basePackages,
+                    baseGrossWeight, defaultArrival, defaultDeparture, now, data))
+                return;
 
             string thumbprint = Program.AppServices.SettingsService
                 .Current.CertificateThumbprint;
 
             if (string.IsNullOrWhiteSpace(thumbprint))
             {
-                MessageBox.Show("В настройках не выбран сертификат.",
+                UiMessageBox.Show(this, "В настройках не выбран сертификат.",
                     "Приёмка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -590,7 +878,7 @@ namespace SbisEtrn.Forms
                 await Program.AppServices.DocumentService.AcceptCargoAsync(
                     doc.Id, thumbprint, action, comment: null, acceptanceData: data);
 
-                MessageBox.Show($"Приемка выполнена: {action}",
+                UiMessageBox.Show(this, $"Приёмка выполнена: {action}",
                     "Успех", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                 await LoadFromCacheAsync();
@@ -607,6 +895,300 @@ namespace SbisEtrn.Forms
             }
         }
 
+        /// <summary>
+        /// Готовит тёмное модальное окно с карточкой внутри для диалогов приёмки.
+        /// </summary>
+        private static RoundedPanel PrepareDialogForm(Form dlg, string title, Size clientSize)
+        {
+            dlg.Text = title;
+            dlg.BackColor = UiTheme.Window;
+            dlg.ClientSize = clientSize;
+            dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+            dlg.MaximizeBox = false;
+            dlg.MinimizeBox = false;
+            dlg.ShowInTaskbar = false;
+            dlg.StartPosition = FormStartPosition.CenterParent;
+            dlg.Font = UiTheme.BodyFont;
+            dlg.AutoScaleMode = AutoScaleMode.None;
+            dlg.Padding = new Padding(12);
+            UiTheme.EnableDarkTitleBar(dlg);
+
+            var card = new RoundedPanel
+            {
+                Dock = DockStyle.Fill,
+                FillColor = UiTheme.Card,
+                BorderColor = UiTheme.Border,
+                BorderThickness = 1,
+                CornerRadius = 12
+            };
+            dlg.Controls.Add(card);
+            return card;
+        }
+
+        private string ShowAcceptanceActionDialog(DocumentEntity doc)
+        {
+            const int clientW = 430;
+            const int clientH = 226;
+            const int cardW = clientW - 24;
+
+            using (var dlg = new Form())
+            {
+                var card = PrepareDialogForm(dlg,
+                    $"Результат приёмки по №{doc.Number}", new Size(clientW, clientH));
+
+                var lbl = UiTheme.MakeLabel("Выберите действие:", UiTheme.TextSecondary,
+                    UiTheme.Card, UiTheme.BodyFont);
+                lbl.Location = new Point(20, 18);
+
+                var rbOk = new UiRadioButton
+                {
+                    Text = T3XmlBuilder.ActionFull,
+                    Checked = true,
+                    Location = new Point(20, 58),
+                    BackColor = UiTheme.Card,
+                    ForeColor = UiTheme.Text,
+                    Font = UiTheme.BodyFont
+                };
+                var rbPart = new UiRadioButton
+                {
+                    Text = T3XmlBuilder.ActionPartial,
+                    Location = new Point(20, 90),
+                    BackColor = UiTheme.Card,
+                    ForeColor = UiTheme.Text,
+                    Font = UiTheme.BodyFont
+                };
+
+                var btnOk = new UiButton
+                {
+                    Text = "Продолжить",
+                    Kind = UiButtonKind.Primary,
+                    DialogResult = DialogResult.OK,
+                    Size = new Size(130, 36),
+                    Location = new Point(cardW - 20 - 130, 148)
+                };
+                var btnCancel = new UiButton
+                {
+                    Text = "Отмена",
+                    Kind = UiButtonKind.Secondary,
+                    DialogResult = DialogResult.Cancel,
+                    Size = new Size(110, 36),
+                    Location = new Point(cardW - 20 - 130 - 10 - 110, 148)
+                };
+
+                card.Controls.AddRange(new Control[] { lbl, rbOk, rbPart, btnOk, btnCancel });
+                dlg.AcceptButton = btnOk;
+                dlg.CancelButton = btnCancel;
+
+                if (dlg.ShowDialog(this) != DialogResult.OK) return null;
+                return rbOk.Checked
+                    ? T3XmlBuilder.ActionFull
+                    : T3XmlBuilder.ActionPartial;
+            }
+        }
+
+        private bool ShowAcceptanceDataDialog(DocumentEntity doc, bool askPackages,
+            int basePackages, decimal baseGrossWeight,
+            DateTime defaultArrival, DateTime defaultDeparture, DateTime acceptanceTime,
+            T3XmlBuilder.AcceptanceData data)
+        {
+            int clientW = 540;
+            int clientH = askPackages ? 396 : 196;
+            int cardW = clientW - 24;
+            int cardH = clientH - 24;
+
+            using (var dlg = new Form())
+            {
+                var card = PrepareDialogForm(dlg, "Фактические данные приёмки",
+                    new Size(clientW, clientH));
+
+                var lblArr = UiTheme.MakeLabel("Факт. прибытие ТС:", UiTheme.TextSecondary,
+                    UiTheme.Card, UiTheme.SmallFont);
+                lblArr.Location = new Point(20, 26);
+                var txtArr = new UiTextBox
+                {
+                    Location = new Point(190, 16),
+                    Size = new Size(cardW - 190 - 20, 34),
+                    Text = defaultArrival.ToString("dd.MM.yyyy HH:mm")
+                };
+
+                var lblDep = UiTheme.MakeLabel("Факт. убытие ТС:", UiTheme.TextSecondary,
+                    UiTheme.Card, UiTheme.SmallFont);
+                lblDep.Location = new Point(20, 70);
+                var txtDep = new UiTextBox
+                {
+                    Location = new Point(190, 60),
+                    Size = new Size(cardW - 190 - 20, 34),
+                    Text = defaultDeparture.ToString("dd.MM.yyyy HH:mm")
+                };
+
+                var lblFormat = UiTheme.MakeLabel("Формат даты и времени: дд.мм.гггг чч:мм",
+                    UiTheme.TextMuted, UiTheme.Card, UiTheme.SmallFont);
+                lblFormat.Location = new Point(20, 100);
+
+                int y = 128;
+                UiNumberField numPackages = null;
+                UiNumberField numGross = null;
+                UiTextBox txtState = null;
+
+                if (askPackages)
+                {
+                    var lblPackages = UiTheme.MakeLabel("Принято мест:", UiTheme.TextSecondary,
+                        UiTheme.Card, UiTheme.SmallFont);
+                    lblPackages.Location = new Point(20, y + 8);
+                    numPackages = new UiNumberField
+                    {
+                        Location = new Point(190, y),
+                        Size = new Size(140, 32),
+                        Minimum = 0,
+                        Maximum = 100000,
+                        Value = Math.Max(0, Math.Min(100000, basePackages))
+                    };
+                    y += 44;
+
+                    var lblGross = UiTheme.MakeLabel("Вес брутто, кг:", UiTheme.TextSecondary,
+                        UiTheme.Card, UiTheme.SmallFont);
+                    lblGross.Location = new Point(20, y + 8);
+                    numGross = new UiNumberField
+                    {
+                        Location = new Point(190, y),
+                        Size = new Size(160, 32),
+                        Minimum = 0,
+                        Maximum = 1000000,
+                        DecimalPlaces = 3,
+                        Value = Math.Max(0m, Math.Min(1000000m,
+                            Math.Round(baseGrossWeight, 3)))
+                    };
+
+                    // При изменении количества принятых мест предлагаем вес брутто
+                    // пропорционально количеству мест (пользователь может исправить вручную).
+                    if (basePackages > 0 && baseGrossWeight > 0m)
+                    {
+                        numPackages.ValueChanged += (s, ev) =>
+                        {
+                            decimal calculated = Math.Round(
+                                baseGrossWeight * numPackages.Value / basePackages, 3);
+                            if (calculated < numGross.Minimum)
+                                calculated = numGross.Minimum;
+                            if (calculated > numGross.Maximum)
+                                calculated = numGross.Maximum;
+                            numGross.Value = calculated;
+                        };
+                    }
+                    y += 44;
+
+                    var lblState = UiTheme.MakeLabel("Состояние:", UiTheme.TextSecondary,
+                        UiTheme.Card, UiTheme.SmallFont);
+                    lblState.Location = new Point(20, y + 8);
+                    txtState = new UiTextBox
+                    {
+                        Location = new Point(190, y),
+                        Size = new Size(cardW - 190 - 20, 64),
+                        Multiline = true,
+                        Text = "Принято частично"
+                    };
+
+                    card.Controls.Add(lblPackages);
+                    card.Controls.Add(numPackages);
+                    card.Controls.Add(lblGross);
+                    card.Controls.Add(numGross);
+                    card.Controls.Add(lblState);
+                    card.Controls.Add(txtState);
+                }
+
+                int btnY = cardH - 18 - 36;
+                var btnOk = new UiButton
+                {
+                    Text = "OK",
+                    Kind = UiButtonKind.Primary,
+                    Size = new Size(110, 36),
+                    Location = new Point(cardW - 20 - 110, btnY)
+                };
+                var btnCancel = new UiButton
+                {
+                    Text = "Отмена",
+                    Kind = UiButtonKind.Secondary,
+                    DialogResult = DialogResult.Cancel,
+                    Size = new Size(100, 36),
+                    Location = new Point(cardW - 20 - 110 - 10 - 100, btnY)
+                };
+
+                btnOk.Click += (s, ev) =>
+                {
+                    if (!TryParseLocalDateTime(txtArr.Text, out DateTime arrival))
+                    {
+                        UiMessageBox.Show(dlg,
+                            "Некорректное время прибытия.\nУкажите дату и время в формате дд.мм.гггг чч:мм.",
+                            "Приёмка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        txtArr.Inner.Focus();
+                        return;
+                    }
+                    if (!TryParseLocalDateTime(txtDep.Text, out DateTime departure))
+                    {
+                        UiMessageBox.Show(dlg,
+                            "Некорректное время убытия.\nУкажите дату и время в формате дд.мм.гггг чч:мм.",
+                            "Приёмка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        txtDep.Inner.Focus();
+                        return;
+                    }
+                    if (departure < arrival)
+                    {
+                        UiMessageBox.Show(dlg,
+                            "Время убытия не может быть раньше времени прибытия.",
+                            "Приёмка", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        txtDep.Inner.Focus();
+                        return;
+                    }
+
+                    data.ArrivalDateTime = arrival;
+                    data.DepartureDateTime = departure;
+                    data.AcceptanceDateTime = acceptanceTime;
+
+                    if (askPackages)
+                    {
+                        data.AcceptedPackages = (int)numPackages.Value;
+                        data.AcceptedGrossWeight = numGross.Value;
+                        data.StateComment = string.IsNullOrWhiteSpace(txtState.Text)
+                            ? "ОК"
+                            : txtState.Text.Trim();
+                    }
+
+                    dlg.DialogResult = DialogResult.OK;
+                };
+
+                card.Controls.Add(lblArr);
+                card.Controls.Add(txtArr);
+                card.Controls.Add(lblDep);
+                card.Controls.Add(txtDep);
+                card.Controls.Add(lblFormat);
+                card.Controls.Add(btnOk);
+                card.Controls.Add(btnCancel);
+
+                dlg.AcceptButton = btnOk;
+                dlg.CancelButton = btnCancel;
+
+                return dlg.ShowDialog(this) == DialogResult.OK;
+            }
+        }
+
+        private static bool TryParseLocalDateTime(string text, out DateTime value)
+        {
+            value = default(DateTime);
+            if (string.IsNullOrWhiteSpace(text)) return false;
+
+            string trimmed = text.Trim();
+            string[] formats =
+            {
+                "dd.MM.yyyy HH:mm", "dd.MM.yyyy H:mm",
+                "dd.MM.yyyy HH:mm:ss", "d.M.yyyy H:mm",
+                "dd.MM.yyyy", "d.M.yyyy"
+            };
+            var ru = CultureInfo.GetCultureInfo("ru-RU");
+            if (DateTime.TryParseExact(trimmed, formats, ru,
+                    DateTimeStyles.AssumeLocal, out value))
+                return true;
+            return DateTime.TryParse(trimmed, ru, DateTimeStyles.AssumeLocal, out value);
+        }
+
         private void btnSettings_Click(object sender, EventArgs e)
         {
             Logger.Info("--- Открытие настроек ---");
@@ -620,6 +1202,36 @@ namespace SbisEtrn.Forms
                         txtDeliveryAddress.Text = settings.DefaultDeliveryAddressFilter;
                     Logger.Info("Настройки сохранены.");
                 }
+            }
+        }
+
+        // ================================================================
+        // Переключение темы
+        // ================================================================
+
+        private void UpdateThemeButton()
+        {
+            if (btnTheme == null) return;
+
+            btnTheme.Glyph = UiTheme.IsDark ? UiTheme.GlyphSun : UiTheme.GlyphMoon;
+            btnTheme.Text = UiTheme.IsDark ? "Светлая тема" : "Тёмная тема";
+        }
+
+        private async void btnTheme_Click(object sender, EventArgs e)
+        {
+            bool dark = !UiTheme.IsDark;
+            Logger.Info($"--- Переключение темы: {(dark ? "тёмная" : "светлая")} ---");
+
+            UiTheme.SetTheme(dark);
+            UpdateThemeButton();
+
+            try
+            {
+                await Program.AppServices.SettingsService.SaveThemeAsync(dark);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Не удалось сохранить тему: {ex.Message}");
             }
         }
 
@@ -663,7 +1275,7 @@ namespace SbisEtrn.Forms
         {
             SetStatus(title + ": " + ex.Message);
 
-            MessageBox.Show(
+            UiMessageBox.Show(this,
                 $"{title}:\n{ex.Message}\n\n" +
                 $"Подробности смотрите в логе:\n{Logger.CurrentLogPath}",
                 "Ошибка",

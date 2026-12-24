@@ -50,10 +50,19 @@ namespace SbisEtrn.Models
         [JsonIgnore] public string Status => State?.Name;
         [JsonIgnore] public DateTime LastSyncUtc { get; set; }
 
-        /// <summary>Полное наименование нашей организации из ответа API.</summary>
+        /// <summary>
+        /// Полное наименование нашей организации из ответа API.
+        /// Для ЮЛ — "СвЮЛ.НазваниеПолное" (или "Название"),
+        /// для ИП/ФЛ — ФИО из "СвФЛ"/"СвИП" (с префиксом «ИП »).
+        /// </summary>
         [JsonIgnore]
-        public string OurOrganizationFullName =>
-            OurOrganization?.Ul?.FullName ?? OurOrganization?.Ul?.Name;
+        public string OurOrganizationFullName => OurOrganization?.FullName;
+
+        /// <summary>
+        /// Стабильный ключ нашей организации (ИНН или полное наименование).
+        /// </summary>
+        [JsonIgnore]
+        public string OurOrganizationKey => OurOrganization?.Key;
 
         [JsonIgnore]
         public string TransportCode =>

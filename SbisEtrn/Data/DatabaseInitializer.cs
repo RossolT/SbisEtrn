@@ -14,11 +14,13 @@ namespace SbisEtrn.Data
 
         public void EnsureCreated()
         {
-            var conn = _context.GetConnection();
-
-            CreateTables(conn);
-            MigrateColumns(conn);
-            CreateIndexes(conn);
+            _context.Execute(conn =>
+            {
+                CreateTables(conn);
+                MigrateColumns(conn);
+                CreateIndexes(conn);
+                BackfillOrganizationKeys(conn);
+            });
         }
 
         // ================================================================
@@ -88,6 +90,7 @@ CREATE TABLE IF NOT EXISTS SyncState (
             TryAddColumn(conn, "Documents", "OurOrganizationFullName", "TEXT NULL");
             TryAddColumn(conn, "Documents", "PdfLink", "TEXT NULL");
             TryAddColumn(conn, "Documents", "DocumentUrl", "TEXT NULL");
+            TryAddColumn(conn, "Documents", "OurOrganizationKey", "TEXT NULL");
         }
 
         private static void TryAddColumn(SQLiteConnection conn,
@@ -147,6 +150,36 @@ CREATE TABLE IF NOT EXISTS SyncState (
             TryCreateIndex(conn, "IX_Documents_StateCode",
                 "CREATE INDEX IF NOT EXISTS IX_Documents_StateCode " +
                 "ON Documents (StateCode);");
+
+            TryCreateIndex(conn, "IX_Documents_OurOrganizationKey",
+                "CREATE INDEX IF NOT EXISTS IX_Documents_OurOrganizationKey " +
+                "ON Documents (OurOrganizationKey);");
+        }
+
+        /// <summary>
+        /// Заполняет ключ организации для старых записей, сохранённых до появления
+        /// колонки OurOrganizationKey. После следующей синхронизации ключ будет
+        /// уточнён до ИНН.
+        /// </summary>
+        private static void BackfillOrganizationKeys(SQLiteConnection conn)
+        {
+            try
+            {
+                using (var cmd = new SQLiteCommand(@"
+UPDATE Documents
+SET OurOrganizationKey = 'NAME:' || TRIM(OurOrganizationFullName)
+WHERE (OurOrganizationKey IS NULL OR TRIM(OurOrganizationKey) = '')
+  AND OurOrganizationFullName IS NOT NULL
+  AND TRIM(OurOrganizationFullName) <> '';", conn))
+                {
+                    cmd.ExecuteNonQuery();
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"BackfillOrganizationKeys failed: {ex.Message}");
+            }
         }
 
         private static void TryCreateIndex(SQLiteConnection conn, string name, string sql)

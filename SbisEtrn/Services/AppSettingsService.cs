@@ -52,5 +52,47 @@ namespace SbisEtrn.Services
             await _repository.SetValueAsync(
                 nameof(_current.CertificateThumbprint), thumbprint).ConfigureAwait(false);
         }
+
+        /// <summary>
+        /// Сохраняет выбранную тему оформления («Dark»/«Light»).
+        /// </summary>
+        public async Task SaveThemeAsync(bool dark)
+        {
+            _current.Theme = dark ? "Dark" : "Light";
+            await _repository.SetValueAsync("Theme", _current.Theme).ConfigureAwait(false);
+        }
+
+        // ---------- Привязка текущей организации к сертификату ----------
+
+        private const string OrganizationKeyPrefix = "OrganizationKey:";
+
+        /// <summary>
+        /// Возвращает сохранённый ключ текущей организации для сертификата
+        /// (при пустом отпечатке — общий ключ по умолчанию).
+        /// </summary>
+        public Task<string> GetOrganizationKeyForCertificateAsync(string thumbprint)
+        {
+            return _repository.GetValueAsync(BuildOrganizationSettingKey(thumbprint));
+        }
+
+        /// <summary>
+        /// Запоминает выбранную текущую организацию для сертификата,
+        /// чтобы при следующем входе с ним открывались только её накладные.
+        /// </summary>
+        public Task SaveOrganizationKeyForCertificateAsync(
+            string thumbprint, string organizationKey)
+        {
+            return _repository.SetValueAsync(
+                BuildOrganizationSettingKey(thumbprint),
+                organizationKey ?? string.Empty);
+        }
+
+        private static string BuildOrganizationSettingKey(string thumbprint)
+        {
+            var normalized = CertificateHelper.NormalizeThumbprint(thumbprint);
+            if (string.IsNullOrWhiteSpace(normalized))
+                normalized = "default";
+            return OrganizationKeyPrefix + normalized;
+        }
     }
 }

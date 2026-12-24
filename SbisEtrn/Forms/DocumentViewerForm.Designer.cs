@@ -6,21 +6,16 @@
         private Microsoft.Web.WebView2.WinForms.WebView2 _webView;
         private System.Windows.Forms.Panel _loadingPanel;
         private System.Windows.Forms.Label _lblLoading;
-        private System.Windows.Forms.ProgressBar _progressBar;
-
-        // Палитра в стиле СБИС
-        private static readonly System.Drawing.Color SbisBackground = System.Drawing.Color.FromArgb(245, 247, 250);
-        private static readonly System.Drawing.Color SbisSurface = System.Drawing.Color.White;
-        private static readonly System.Drawing.Color SbisPrimary = System.Drawing.Color.FromArgb(43, 121, 233);
-        private static readonly System.Drawing.Color SbisTextMuted = System.Drawing.Color.FromArgb(110, 118, 129);
+        private UiMarqueeBar _progressBar;
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && (components != null))
-                components.Dispose();
-
-            //if (disposing && _webView != null)
-            //    _webView.Dispose();
+            if (disposing)
+            {
+                components?.Dispose();
+                _webView?.Dispose();
+                _appIcon?.Dispose();
+            }
 
             base.Dispose(disposing);
         }
@@ -30,7 +25,7 @@
             this._webView = new Microsoft.Web.WebView2.WinForms.WebView2();
             this._loadingPanel = new System.Windows.Forms.Panel();
             this._lblLoading = new System.Windows.Forms.Label();
-            this._progressBar = new System.Windows.Forms.ProgressBar();
+            this._progressBar = new UiMarqueeBar();
             this._loadingPanel.SuspendLayout();
             this.SuspendLayout();
 
@@ -42,7 +37,7 @@
             this._webView.TabIndex = 0;
 
             // _loadingPanel — поверх WebView2, пока идёт загрузка.
-            this._loadingPanel.BackColor = SbisSurface;
+            this._loadingPanel.BackColor = UiTheme.Window;
             this._loadingPanel.Controls.Add(this._progressBar);
             this._loadingPanel.Controls.Add(this._lblLoading);
             this._loadingPanel.Dock = System.Windows.Forms.DockStyle.Fill;
@@ -55,7 +50,7 @@
             this._lblLoading.Dock = System.Windows.Forms.DockStyle.Fill;
             this._lblLoading.Font = new System.Drawing.Font("Segoe UI", 12F,
                 System.Drawing.FontStyle.Regular);
-            this._lblLoading.ForeColor = SbisTextMuted;
+            this._lblLoading.ForeColor = UiTheme.TextSecondary;
             this._lblLoading.Name = "_lblLoading";
             this._lblLoading.Size = new System.Drawing.Size(1000, 700);
             this._lblLoading.TabIndex = 0;
@@ -64,11 +59,9 @@
 
             // _progressBar — тонкая полоска снизу экрана загрузки.
             this._progressBar.Dock = System.Windows.Forms.DockStyle.Bottom;
-            this._progressBar.Location = new System.Drawing.Point(0, 682);
-            this._progressBar.MarqueeAnimationSpeed = 30;
+            this._progressBar.Location = new System.Drawing.Point(0, 688);
             this._progressBar.Name = "_progressBar";
-            this._progressBar.Size = new System.Drawing.Size(1000, 18);
-            this._progressBar.Style = System.Windows.Forms.ProgressBarStyle.Marquee;
+            this._progressBar.Size = new System.Drawing.Size(1000, 12);
             this._progressBar.TabIndex = 1;
 
             // DocumentViewerForm
@@ -77,7 +70,7 @@
             this.ClientSize = new System.Drawing.Size(1000, 700);
             this.Controls.Add(this._loadingPanel);
             this.Controls.Add(this._webView);
-            this.BackColor = SbisBackground;
+            this.BackColor = UiTheme.Window;
             this.MinimumSize = new System.Drawing.Size(600, 400);
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
             this.WindowState = System.Windows.Forms.FormWindowState.Maximized;

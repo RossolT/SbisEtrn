@@ -41,9 +41,6 @@
     <ApplicationIcon>etrn.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="GostCryptography, Version=2.0.11.0, Culture=neutral, processorArchitecture=MSIL">
-      <HintPath>..\packages\GostCryptography.2.0.11\lib\net452\GostCryptography.dll</HintPath>
-    </Reference>
     <Reference Include="Microsoft.Web.WebView2.Core, Version=1.0.4258.31, Culture=neutral, PublicKeyToken=2a8ab48044d2601e, processorArchitecture=MSIL">
       <HintPath>..\packages\Microsoft.Web.WebView2.1.0.4258.31\lib\net462\Microsoft.Web.WebView2.Core.dll</HintPath>
     </Reference>
@@ -89,6 +86,7 @@
     </Compile>
     <Compile Include="Helpers\FlexibleDateTimeConverter.cs" />
     <Compile Include="Helpers\Logger.cs" />
+    <Compile Include="Helpers\ShortNameFormatter.cs" />
     <Compile Include="Helpers\WebView2Warmup.cs" />
     <Compile Include="Models\DocumentChangesResponse.cs" />
     <Compile Include="Models\EtrnXmlData.cs" />
@@ -101,6 +99,7 @@
     <Compile Include="Services\SyncService.cs" />
     <Compile Include="Data\DatabaseInitializer.cs" />
     <Compile Include="Data\Entities\DocumentEntity.cs" />
+    <Compile Include="Data\Entities\OrganizationEntity.cs" />
     <Compile Include="Data\Entities\SettingEntity.cs" />
     <Compile Include="Data\Entities\SyncStateEntity.cs" />
     <Compile Include="Data\Repositories\DocumentRepository.cs" />
@@ -132,6 +131,9 @@
     <Compile Include="Forms\SettingsForm.Designer.cs">
       <DependentUpon>SettingsForm.cs</DependentUpon>
     </Compile>
+    <Compile Include="Forms\UiTheme.cs" />
+    <Compile Include="Forms\UiControls.cs" />
+    <Compile Include="Forms\UiDialogs.cs" />
     <Compile Include="Helpers\Extensions.cs" />
     <Compile Include="Infrastructure\AppSettingsModel.cs" />
     <Compile Include="Infrastructure\CertificateHelper.cs" />

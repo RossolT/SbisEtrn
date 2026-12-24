@@ -9,6 +9,9 @@ namespace SbisEtrn.Services
 {
     public static class T3XmlBuilder
     {
+        public const string ActionFull = "Получен полностью";
+        public const string ActionPartial = "Получен частично";
+
         private const string SoderzhOperFull =
             "Лицом, управомоченным на получение груза, при указанных обстоятельствах " +
             "принят от перевозчика груз с указанными характеристиками";
@@ -146,8 +149,8 @@ namespace SbisEtrn.Services
         {
             switch (action)
             {
-                case "Получен частично": return SoderzhOperPart;
-                case "Получен":
+                case ActionPartial: return SoderzhOperPart;
+                case ActionFull:
                 default: return SoderzhOperFull;
             }
         }

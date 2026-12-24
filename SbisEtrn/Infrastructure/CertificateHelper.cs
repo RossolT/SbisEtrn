@@ -142,6 +142,40 @@ namespace SbisEtrn.Infrastructure
                 .ToUpperInvariant();
         }
 
+        /// <summary>
+        /// Возвращает ИНН из субъекта сертификата (если он там указан).
+        /// Для сертификата ИП ИНН совпадает с ИНН организации.
+        /// </summary>
+        public static string GetCertificateInn(string thumbprint)
+        {
+            var cert = FindByThumbprint(thumbprint);
+            return cert == null ? null : ExtractInnFromSubject(cert.Subject);
+        }
+
+        internal static string ExtractInnFromSubject(string subject)
+        {
+            if (string.IsNullOrWhiteSpace(subject)) return null;
+
+            foreach (var part in subject.Split(','))
+            {
+                var trimmed = part.Trim();
+                string value = null;
+
+                if (trimmed.StartsWith("ИНН=", StringComparison.OrdinalIgnoreCase))
+                    value = trimmed.Substring(4).Trim();
+                else if (trimmed.StartsWith("INN=", StringComparison.OrdinalIgnoreCase))
+                    value = trimmed.Substring(4).Trim();
+
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    value = value.Replace(" ", string.Empty);
+                    return value.Length == 0 ? null : value;
+                }
+            }
+
+            return null;
+        }
+
         private static bool HasDigitalSignatureUsage(X509Certificate2 cert)
         {
             foreach (var ext in cert.Extensions)

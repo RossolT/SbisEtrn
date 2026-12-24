@@ -4,29 +4,23 @@
     {
         private System.ComponentModel.IContainer components = null;
 
+        private System.Windows.Forms.Label lblHeader;
+        private System.Windows.Forms.Label lblSubHeader;
+        private RoundedPanel card;
         private System.Windows.Forms.Label lblCert;
-        private System.Windows.Forms.TextBox txtCertificate;
-        private System.Windows.Forms.Button btnSelectCert;
+        private UiTextBox txtCertificate;
+        private UiButton btnSelectCert;
         private System.Windows.Forms.Label lblUrl;
-        private System.Windows.Forms.TextBox txtUrl;
+        private UiTextBox txtUrl;
         private System.Windows.Forms.Label lblTimeout;
-        private System.Windows.Forms.NumericUpDown numTimeout;
+        private UiNumberField numTimeout;
         private System.Windows.Forms.Label lblPeriod;
-        private System.Windows.Forms.NumericUpDown numPeriod;
+        private UiNumberField numPeriod;
         private System.Windows.Forms.Label lblAddress;
-        private System.Windows.Forms.TextBox txtAddress;
-        private System.Windows.Forms.CheckBox chkRemember;
-        private System.Windows.Forms.Button btnSave;
-        private System.Windows.Forms.Button btnCancel;
-
-        // Палитра в стиле СБИС
-        private static readonly System.Drawing.Color SbisBackground = System.Drawing.Color.FromArgb(245, 247, 250);
-        private static readonly System.Drawing.Color SbisSurface = System.Drawing.Color.White;
-        private static readonly System.Drawing.Color SbisPrimary = System.Drawing.Color.FromArgb(43, 121, 233);
-        private static readonly System.Drawing.Color SbisPrimaryHover = System.Drawing.Color.FromArgb(30, 105, 214);
-        private static readonly System.Drawing.Color SbisBorder = System.Drawing.Color.FromArgb(224, 228, 235);
-        private static readonly System.Drawing.Color SbisTextPrimary = System.Drawing.Color.FromArgb(31, 35, 40);
-        private static readonly System.Drawing.Color SbisTextMuted = System.Drawing.Color.FromArgb(110, 118, 129);
+        private UiTextBox txtAddress;
+        private UiCheckBox chkRemember;
+        private UiButton btnSave;
+        private UiButton btnCancel;
 
         protected override void Dispose(bool disposing)
         {
@@ -37,181 +31,210 @@
 
         private void InitializeComponent()
         {
+            this.lblHeader = new System.Windows.Forms.Label();
+            this.lblSubHeader = new System.Windows.Forms.Label();
+            this.card = new RoundedPanel();
             this.lblCert = new System.Windows.Forms.Label();
-            this.txtCertificate = new System.Windows.Forms.TextBox();
-            this.btnSelectCert = new System.Windows.Forms.Button();
+            this.txtCertificate = new UiTextBox();
+            this.btnSelectCert = new UiButton();
             this.lblUrl = new System.Windows.Forms.Label();
-            this.txtUrl = new System.Windows.Forms.TextBox();
+            this.txtUrl = new UiTextBox();
             this.lblTimeout = new System.Windows.Forms.Label();
-            this.numTimeout = new System.Windows.Forms.NumericUpDown();
+            this.numTimeout = new UiNumberField();
             this.lblPeriod = new System.Windows.Forms.Label();
-            this.numPeriod = new System.Windows.Forms.NumericUpDown();
+            this.numPeriod = new UiNumberField();
             this.lblAddress = new System.Windows.Forms.Label();
-            this.txtAddress = new System.Windows.Forms.TextBox();
-            this.chkRemember = new System.Windows.Forms.CheckBox();
-            this.btnSave = new System.Windows.Forms.Button();
-            this.btnCancel = new System.Windows.Forms.Button();
-            ((System.ComponentModel.ISupportInitialize)(this.numTimeout)).BeginInit();
-            ((System.ComponentModel.ISupportInitialize)(this.numPeriod)).BeginInit();
+            this.txtAddress = new UiTextBox();
+            this.chkRemember = new UiCheckBox();
+            this.btnSave = new UiButton();
+            this.btnCancel = new UiButton();
+
+            this.card.SuspendLayout();
             this.SuspendLayout();
 
-            int y = 22;
+            // Заголовок
+            this.lblHeader.AutoSize = true;
+            this.lblHeader.BackColor = UiTheme.Window;
+            this.lblHeader.Font = UiTheme.TitleFont;
+            this.lblHeader.ForeColor = UiTheme.Text;
+            this.lblHeader.Location = new System.Drawing.Point(24, 18);
+            this.lblHeader.Name = "lblHeader";
+            this.lblHeader.Text = "Настройки";
+            this.lblHeader.UseMnemonic = false;
 
-            // lblCert
+            this.lblSubHeader.AutoSize = true;
+            this.lblSubHeader.BackColor = UiTheme.Window;
+            this.lblSubHeader.Font = UiTheme.SmallFont;
+            this.lblSubHeader.ForeColor = UiTheme.TextMuted;
+            this.lblSubHeader.Location = new System.Drawing.Point(25, 46);
+            this.lblSubHeader.Name = "lblSubHeader";
+            this.lblSubHeader.Text = "Параметры подключения к СБИС и фильтры по умолчанию";
+            this.lblSubHeader.UseMnemonic = false;
+
+            // Карточка
+            this.card.BorderColor = UiTheme.Border;
+            this.card.BorderThickness = 1;
+            this.card.CornerRadius = 14;
+            this.card.FillColor = UiTheme.Card;
+            this.card.Location = new System.Drawing.Point(20, 76);
+            this.card.Name = "card";
+            this.card.Size = new System.Drawing.Size(520, 344);
+            this.card.TabIndex = 1;
+
+            // Сертификат
             this.lblCert.AutoSize = true;
-            this.lblCert.ForeColor = SbisTextMuted;
-            this.lblCert.Location = new System.Drawing.Point(18, y);
+            this.lblCert.BackColor = UiTheme.Card;
+            this.lblCert.Font = UiTheme.SmallFont;
+            this.lblCert.ForeColor = UiTheme.TextSecondary;
+            this.lblCert.Location = new System.Drawing.Point(20, 18);
+            this.lblCert.Name = "lblCert";
             this.lblCert.Text = "Отпечаток сертификата:";
-            y += 22;
+            this.lblCert.UseMnemonic = false;
 
-            // txtCertificate
-            this.txtCertificate.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;
-            this.txtCertificate.BackColor = SbisSurface;
-            this.txtCertificate.ForeColor = SbisTextPrimary;
-            this.txtCertificate.Font = new System.Drawing.Font("Segoe UI", 9F);
-            this.txtCertificate.Location = new System.Drawing.Point(18, y);
-            this.txtCertificate.Size = new System.Drawing.Size(360, 23);
+            this.txtCertificate.Location = new System.Drawing.Point(20, 38);
+            this.txtCertificate.Name = "txtCertificate";
+            this.txtCertificate.Size = new System.Drawing.Size(372, 32);
+            this.txtCertificate.TabIndex = 0;
 
-            // btnSelectCert — secondary
-            this.btnSelectCert.BackColor = SbisSurface;
-            this.btnSelectCert.ForeColor = SbisTextPrimary;
-            this.btnSelectCert.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
-            this.btnSelectCert.FlatAppearance.BorderSize = 1;
-            this.btnSelectCert.FlatAppearance.BorderColor = SbisBorder;
-            this.btnSelectCert.FlatAppearance.MouseOverBackColor = SbisBackground;
-            this.btnSelectCert.UseVisualStyleBackColor = false;
-            this.btnSelectCert.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.btnSelectCert.Location = new System.Drawing.Point(388, y - 1);
-            this.btnSelectCert.Size = new System.Drawing.Size(140, 25);
+            this.btnSelectCert.Glyph = UiTheme.GlyphFolder;
+            this.btnSelectCert.Kind = UiButtonKind.Secondary;
+            this.btnSelectCert.Location = new System.Drawing.Point(400, 38);
+            this.btnSelectCert.Name = "btnSelectCert";
+            this.btnSelectCert.Size = new System.Drawing.Size(100, 32);
+            this.btnSelectCert.TabIndex = 1;
             this.btnSelectCert.Text = "Выбрать...";
             this.btnSelectCert.Click += new System.EventHandler(this.btnSelectCert_Click);
-            y += 40;
 
-            // lblUrl
+            // URL API
             this.lblUrl.AutoSize = true;
-            this.lblUrl.ForeColor = SbisTextMuted;
-            this.lblUrl.Location = new System.Drawing.Point(18, y);
+            this.lblUrl.BackColor = UiTheme.Card;
+            this.lblUrl.Font = UiTheme.SmallFont;
+            this.lblUrl.ForeColor = UiTheme.TextSecondary;
+            this.lblUrl.Location = new System.Drawing.Point(20, 86);
+            this.lblUrl.Name = "lblUrl";
             this.lblUrl.Text = "URL API СБИС:";
-            y += 22;
+            this.lblUrl.UseMnemonic = false;
 
-            // txtUrl
-            this.txtUrl.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;
-            this.txtUrl.BackColor = SbisSurface;
-            this.txtUrl.ForeColor = SbisTextPrimary;
-            this.txtUrl.Font = new System.Drawing.Font("Segoe UI", 9F);
-            this.txtUrl.Location = new System.Drawing.Point(18, y);
-            this.txtUrl.Size = new System.Drawing.Size(510, 23);
-            y += 40;
+            this.txtUrl.Location = new System.Drawing.Point(20, 106);
+            this.txtUrl.Name = "txtUrl";
+            this.txtUrl.Size = new System.Drawing.Size(480, 32);
+            this.txtUrl.TabIndex = 2;
 
-            // lblTimeout
+            // Таймаут
             this.lblTimeout.AutoSize = true;
-            this.lblTimeout.ForeColor = SbisTextMuted;
-            this.lblTimeout.Location = new System.Drawing.Point(18, y + 2);
+            this.lblTimeout.BackColor = UiTheme.Card;
+            this.lblTimeout.Font = UiTheme.SmallFont;
+            this.lblTimeout.ForeColor = UiTheme.TextSecondary;
+            this.lblTimeout.Location = new System.Drawing.Point(20, 154);
+            this.lblTimeout.Name = "lblTimeout";
             this.lblTimeout.Text = "Таймаут (сек):";
-            this.numTimeout.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;
-            this.numTimeout.BackColor = SbisSurface;
-            this.numTimeout.ForeColor = SbisTextPrimary;
-            this.numTimeout.Font = new System.Drawing.Font("Segoe UI", 9F);
-            this.numTimeout.Location = new System.Drawing.Point(150, y);
-            this.numTimeout.Size = new System.Drawing.Size(80, 23);
-            this.numTimeout.Minimum = 5;
-            this.numTimeout.Maximum = 600;
-            y += 35;
+            this.lblTimeout.UseMnemonic = false;
 
-            // lblPeriod
+            this.numTimeout.Location = new System.Drawing.Point(20, 174);
+            this.numTimeout.Maximum = new decimal(new int[] { 600, 0, 0, 0 });
+            this.numTimeout.Minimum = new decimal(new int[] { 5, 0, 0, 0 });
+            this.numTimeout.Name = "numTimeout";
+            this.numTimeout.Size = new System.Drawing.Size(130, 32);
+            this.numTimeout.TabIndex = 3;
+            this.numTimeout.Value = new decimal(new int[] { 5, 0, 0, 0 });
+
+            // Период по умолчанию
             this.lblPeriod.AutoSize = true;
-            this.lblPeriod.ForeColor = SbisTextMuted;
-            this.lblPeriod.Location = new System.Drawing.Point(18, y + 2);
+            this.lblPeriod.BackColor = UiTheme.Card;
+            this.lblPeriod.Font = UiTheme.SmallFont;
+            this.lblPeriod.ForeColor = UiTheme.TextSecondary;
+            this.lblPeriod.Location = new System.Drawing.Point(170, 154);
+            this.lblPeriod.Name = "lblPeriod";
             this.lblPeriod.Text = "Период по умолчанию (дней):";
-            this.numPeriod.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;
-            this.numPeriod.BackColor = SbisSurface;
-            this.numPeriod.ForeColor = SbisTextPrimary;
-            this.numPeriod.Font = new System.Drawing.Font("Segoe UI", 9F);
-            this.numPeriod.Location = new System.Drawing.Point(220, y);
-            this.numPeriod.Size = new System.Drawing.Size(80, 23);
-            this.numPeriod.Minimum = 1;
-            this.numPeriod.Maximum = 365;
-            y += 40;
+            this.lblPeriod.UseMnemonic = false;
 
-            // lblAddress
+            this.numPeriod.Location = new System.Drawing.Point(170, 174);
+            this.numPeriod.Maximum = new decimal(new int[] { 365, 0, 0, 0 });
+            this.numPeriod.Minimum = new decimal(new int[] { 1, 0, 0, 0 });
+            this.numPeriod.Name = "numPeriod";
+            this.numPeriod.Size = new System.Drawing.Size(130, 32);
+            this.numPeriod.TabIndex = 4;
+            this.numPeriod.Value = new decimal(new int[] { 1, 0, 0, 0 });
+
+            // Адрес доставки
             this.lblAddress.AutoSize = true;
-            this.lblAddress.ForeColor = SbisTextMuted;
-            this.lblAddress.Location = new System.Drawing.Point(18, y);
+            this.lblAddress.BackColor = UiTheme.Card;
+            this.lblAddress.Font = UiTheme.SmallFont;
+            this.lblAddress.ForeColor = UiTheme.TextSecondary;
+            this.lblAddress.Location = new System.Drawing.Point(20, 222);
+            this.lblAddress.Name = "lblAddress";
             this.lblAddress.Text = "Адрес доставки по умолчанию:";
-            y += 22;
+            this.lblAddress.UseMnemonic = false;
 
-            // txtAddress
-            this.txtAddress.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;
-            this.txtAddress.BackColor = SbisSurface;
-            this.txtAddress.ForeColor = SbisTextPrimary;
-            this.txtAddress.Font = new System.Drawing.Font("Segoe UI", 9F);
-            this.txtAddress.Location = new System.Drawing.Point(18, y);
-            this.txtAddress.Size = new System.Drawing.Size(510, 23);
-            y += 30;
+            this.txtAddress.Location = new System.Drawing.Point(20, 242);
+            this.txtAddress.Name = "txtAddress";
+            this.txtAddress.Size = new System.Drawing.Size(480, 32);
+            this.txtAddress.TabIndex = 5;
 
-            // chkRemember
-            this.chkRemember.AutoSize = true;
-            this.chkRemember.ForeColor = SbisTextPrimary;
-            this.chkRemember.Location = new System.Drawing.Point(18, y);
+            this.chkRemember.BackColor = UiTheme.Card;
+            this.chkRemember.ForeColor = UiTheme.Text;
+            this.chkRemember.Location = new System.Drawing.Point(20, 296);
+            this.chkRemember.Name = "chkRemember";
+            this.chkRemember.Size = new System.Drawing.Size(260, 24);
+            this.chkRemember.TabIndex = 6;
             this.chkRemember.Text = "Запоминать последний фильтр";
-            y += 40;
+            this.chkRemember.UseMnemonic = false;
 
-            // btnSave — primary
-            this.btnSave.BackColor = SbisPrimary;
-            this.btnSave.ForeColor = System.Drawing.Color.White;
-            this.btnSave.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
-            this.btnSave.FlatAppearance.BorderSize = 0;
-            this.btnSave.FlatAppearance.MouseOverBackColor = SbisPrimaryHover;
-            this.btnSave.UseVisualStyleBackColor = false;
-            this.btnSave.Font = new System.Drawing.Font("Segoe UI", 9F,
-                System.Drawing.FontStyle.Bold);
-            this.btnSave.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.btnSave.Location = new System.Drawing.Point(318, y);
-            this.btnSave.Size = new System.Drawing.Size(100, 32);
+            this.card.Controls.Add(this.lblCert);
+            this.card.Controls.Add(this.txtCertificate);
+            this.card.Controls.Add(this.btnSelectCert);
+            this.card.Controls.Add(this.lblUrl);
+            this.card.Controls.Add(this.txtUrl);
+            this.card.Controls.Add(this.lblTimeout);
+            this.card.Controls.Add(this.numTimeout);
+            this.card.Controls.Add(this.lblPeriod);
+            this.card.Controls.Add(this.numPeriod);
+            this.card.Controls.Add(this.lblAddress);
+            this.card.Controls.Add(this.txtAddress);
+            this.card.Controls.Add(this.chkRemember);
+
+            // Кнопки
+            this.btnSave.Font = UiTheme.BodyBold;
+            this.btnSave.Glyph = UiTheme.GlyphSave;
+            this.btnSave.Kind = UiButtonKind.Primary;
+            this.btnSave.Location = new System.Drawing.Point(286, 436);
+            this.btnSave.Name = "btnSave";
+            this.btnSave.Size = new System.Drawing.Size(136, 36);
+            this.btnSave.TabIndex = 2;
             this.btnSave.Text = "Сохранить";
             this.btnSave.Click += new System.EventHandler(this.btnSave_Click);
 
-            // btnCancel — secondary
-            this.btnCancel.BackColor = SbisSurface;
-            this.btnCancel.ForeColor = SbisTextPrimary;
-            this.btnCancel.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
-            this.btnCancel.FlatAppearance.BorderSize = 1;
-            this.btnCancel.FlatAppearance.BorderColor = SbisBorder;
-            this.btnCancel.FlatAppearance.MouseOverBackColor = SbisBackground;
-            this.btnCancel.UseVisualStyleBackColor = false;
-            this.btnCancel.Cursor = System.Windows.Forms.Cursors.Hand;
-            this.btnCancel.Location = new System.Drawing.Point(428, y);
-            this.btnCancel.Size = new System.Drawing.Size(100, 32);
-            this.btnCancel.Text = "Отмена";
             this.btnCancel.DialogResult = System.Windows.Forms.DialogResult.Cancel;
+            this.btnCancel.Kind = UiButtonKind.Secondary;
+            this.btnCancel.Location = new System.Drawing.Point(432, 436);
+            this.btnCancel.Name = "btnCancel";
+            this.btnCancel.Size = new System.Drawing.Size(108, 36);
+            this.btnCancel.TabIndex = 3;
+            this.btnCancel.Text = "Отмена";
 
             // SettingsForm
-            this.ClientSize = new System.Drawing.Size(546, y + 52);
-            this.Controls.Add(this.lblCert);
-            this.Controls.Add(this.txtCertificate);
-            this.Controls.Add(this.btnSelectCert);
-            this.Controls.Add(this.lblUrl);
-            this.Controls.Add(this.txtUrl);
-            this.Controls.Add(this.lblTimeout);
-            this.Controls.Add(this.numTimeout);
-            this.Controls.Add(this.lblPeriod);
-            this.Controls.Add(this.numPeriod);
-            this.Controls.Add(this.lblAddress);
-            this.Controls.Add(this.txtAddress);
-            this.Controls.Add(this.chkRemember);
+            this.AcceptButton = this.btnSave;
+            this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.None;
+            this.BackColor = UiTheme.Window;
+            this.CancelButton = this.btnCancel;
+            this.ClientSize = new System.Drawing.Size(560, 492);
+            this.Controls.Add(this.lblHeader);
+            this.Controls.Add(this.lblSubHeader);
+            this.Controls.Add(this.card);
             this.Controls.Add(this.btnSave);
             this.Controls.Add(this.btnCancel);
-            this.BackColor = SbisBackground;
-            this.Font = new System.Drawing.Font("Segoe UI", 9F);
+            this.Font = UiTheme.BodyFont;
+            this.ForeColor = UiTheme.Text;
             this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = false;
+            this.Name = "SettingsForm";
             this.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent;
             this.Text = "Настройки SbisEtrn";
             this.Load += new System.EventHandler(this.SettingsForm_Load);
 
-            ((System.ComponentModel.ISupportInitialize)(this.numTimeout)).EndInit();
-            ((System.ComponentModel.ISupportInitialize)(this.numPeriod)).EndInit();
+            this.card.ResumeLayout(false);
+            this.card.PerformLayout();
             this.ResumeLayout(false);
             this.PerformLayout();
         }

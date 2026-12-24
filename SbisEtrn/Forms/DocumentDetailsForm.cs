@@ -9,10 +9,12 @@ namespace SbisEtrn.Forms
         public DocumentDetailsForm(DocumentDetails details)
         {
             InitializeComponent();
+            UiTheme.EnableDarkTitleBar(this);
+            UiTheme.ApplyAppIcon(this);
 
             if (details == null)
             {
-                MessageBox.Show("Документ не содержит деталей.",
+                UiMessageBox.Show(this, "Документ не содержит деталей.",
                     "Просмотр", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }

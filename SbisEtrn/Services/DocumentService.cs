@@ -6,15 +6,12 @@ using SbisEtrn.Infrastructure;
 using SbisEtrn.Models;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Xml.Linq;
-using System.Diagnostics;
-using System.Net.Http;
 
 namespace SbisEtrn.Services
 {
@@ -44,8 +41,17 @@ namespace SbisEtrn.Services
         public Task<IEnumerable<DocumentEntity>> GetFromCacheAsync(
             DateTime from, DateTime to,
             string deliveryAddressMask = null,
-            bool onlyAwaiting = false)
-            => _repository.GetFilteredAsync(from, to, deliveryAddressMask, onlyAwaiting);
+            bool onlyAwaiting = false,
+            string organizationKey = null,
+            string organizationName = null)
+            => _repository.GetFilteredAsync(from, to, deliveryAddressMask,
+                onlyAwaiting, organizationKey, organizationName);
+
+        /// <summary>
+        /// Возвращает список организаций, документы которых есть в локальном кэше.
+        /// </summary>
+        public Task<IEnumerable<OrganizationEntity>> GetOrganizationsAsync()
+            => _repository.GetOrganizationsAsync();
 
         /// <summary>
         /// Возвращает URL карточки документа в Saby (СсылкаДляНашаОрганизация).
@@ -169,7 +175,7 @@ namespace SbisEtrn.Services
         public async Task AcceptCargoAsync(
             string documentId,
             string certificateThumbprint,
-            string action = "Получен",
+            string action = T3XmlBuilder.ActionFull,
             string comment = null,
             T3XmlBuilder.AcceptanceData acceptanceData = null)
         {
@@ -268,16 +274,7 @@ namespace SbisEtrn.Services
                     "В кэше нет XML исходного документа. Выполните синхронизацию.");
 
             string t1Xml = Decompress(cache.XmlGzip);
-
-            var t1 = new T1Data
-            {
-                UidTrn = ExtractUidTrn(t1Xml),
-                NumberTrn = ExtractNumberTrn(t1Xml),
-                DateTrn = ExtractDateTrn(t1Xml),
-                UnloadingAddress = ExtractUnloadingAddress(t1Xml),
-                PackageCount = ExtractPackageCount(t1Xml),
-                GrossWeight = ExtractGrossWeight(t1Xml)
-            };
+            var t1 = ExtractT1Data(t1Xml);
 
             Logger.Info($"Из Т1 прочитано: " +
                         $"Мест={t1.PackageCount}, " +
@@ -294,7 +291,7 @@ namespace SbisEtrn.Services
             }
 
             // При полной приёмке — берём данные из Т1.
-            if (data.Action == "Получен")
+            if (data.Action == T3XmlBuilder.ActionFull)
             {
                 if (data.AcceptedPackages <= 0 && t1.PackageCount > 0)
                     data.AcceptedPackages = t1.PackageCount;
@@ -364,26 +361,42 @@ namespace SbisEtrn.Services
         // Извлечение полей из Т1
         // ================================================================
 
-        private static decimal ParseDecimalUniversal(string raw)
+        /// <summary>
+        /// Читает реквизиты Т1 (количество мест, вес брутто и др.) из
+        /// закэшированного XML документа.
+        /// </summary>
+        public async Task<T1Data> GetT1DataFromCacheAsync(string documentId)
         {
-            if (string.IsNullOrWhiteSpace(raw)) return 0m;
+            if (string.IsNullOrWhiteSpace(documentId)) return null;
 
-            raw = raw.Trim();
+            var cache = await _repository.GetXmlCacheAsync(documentId)
+                .ConfigureAwait(false);
+            if (cache?.XmlGzip == null || cache.XmlGzip.Length == 0)
+                return null;
 
-            if (decimal.TryParse(raw, NumberStyles.Float | NumberStyles.AllowThousands,
-                CultureInfo.InvariantCulture, out var v1))
-                return v1;
+            try
+            {
+                string t1Xml = Decompress(cache.XmlGzip);
+                return ExtractT1Data(t1Xml);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Не удалось прочитать Т1 из кэша для {documentId}: {ex.Message}");
+                return null;
+            }
+        }
 
-            var normalized = raw.Replace(',', '.');
-            if (decimal.TryParse(normalized, NumberStyles.Float | NumberStyles.AllowThousands,
-                CultureInfo.InvariantCulture, out var v2))
-                return v2;
-
-            if (decimal.TryParse(raw, NumberStyles.Float | NumberStyles.AllowThousands,
-                CultureInfo.CurrentCulture, out var v3))
-                return v3;
-
-            return 0m;
+        private static T1Data ExtractT1Data(string t1Xml)
+        {
+            return new T1Data
+            {
+                UidTrn = ExtractUidTrn(t1Xml),
+                NumberTrn = ExtractNumberTrn(t1Xml),
+                DateTrn = ExtractDateTrn(t1Xml),
+                UnloadingAddress = ExtractUnloadingAddress(t1Xml),
+                PackageCount = ExtractPackageCount(t1Xml),
+                GrossWeight = ExtractGrossWeight(t1Xml)
+            };
         }
 
         private static string ExtractUidTrn(string xml)
@@ -428,52 +441,10 @@ namespace SbisEtrn.Services
         {
             try
             {
-                var doc = XDocument.Parse(xml);
-                var node = doc.Descendants()
-                    .FirstOrDefault(e => e.Name.LocalName == "АдресДостГр");
-                if (node == null) return null;
-
-                var inf = node.Descendants()
-                    .FirstOrDefault(e => e.Name.LocalName == "АдресИнф");
-                if (inf != null)
-                {
-                    var txt = (string)inf.Attribute("АдрТекст");
-                    if (!string.IsNullOrWhiteSpace(txt)) return txt.Trim();
-                }
-
-                var rf = node.Descendants()
-                    .FirstOrDefault(e => e.Name.LocalName == "АдресРФ");
-                if (rf != null)
-                    return BuildAddressFromAdresRf(rf);
-
-                return null;
+                return SbisApiClientParser.ExtractAddress(
+                    XDocument.Parse(xml), "АдресДостГр");
             }
             catch { return null; }
-        }
-
-        private static string BuildAddressFromAdresRf(XElement addrRf)
-        {
-            var parts = new List<string>(8);
-
-            void Add(string name, string prefix = null)
-            {
-                var v = ((string)addrRf.Attribute(name))?.Trim();
-                if (!string.IsNullOrWhiteSpace(v))
-                    parts.Add(prefix == null ? v : $"{prefix} {v}");
-            }
-
-            Add("Индекс");
-            Add("НаимРегион");
-            Add("Район");
-            Add("Город", "г.");
-            Add("НаселПункт");
-            Add("Улица", "ул.");
-            Add("Дом", "д.");
-            Add("Корпус", "корп.");
-            Add("Стр", "стр.");
-            Add("Кварт", "кв.");
-
-            return parts.Count == 0 ? null : string.Join(", ", parts);
         }
 
         private static string ExtractConsigneeFullName(string xml)
@@ -485,19 +456,65 @@ namespace SbisEtrn.Services
                     .FirstOrDefault(e => e.Name.LocalName == "РекИдентГП");
                 if (node == null) return null;
 
+                // ЮЛ: <ИдСв><СвЮЛУч ИННЮЛ=... НаимОрг=... НазваниеПолное=... /></ИдСв>
                 var el = node.Descendants()
                     .FirstOrDefault(e => e.Name.LocalName == "СвЮЛУч");
-                if (el == null) return null;
+                if (el != null)
+                {
+                    string full = (string)el.Attribute("НазваниеПолное");
+                    if (!string.IsNullOrWhiteSpace(full)) return full.Trim();
 
-                string full = (string)el.Attribute("НазваниеПолное");
-                if (!string.IsNullOrWhiteSpace(full)) return full.Trim();
+                    string shortName = (string)el.Attribute("НаимОрг");
+                    if (!string.IsNullOrWhiteSpace(shortName)) return shortName.Trim();
+                }
 
-                string shortName = (string)el.Attribute("НаимОрг");
-                if (!string.IsNullOrWhiteSpace(shortName)) return shortName.Trim();
+                var idSv = node.Descendants()
+                    .FirstOrDefault(e => e.Name.LocalName == "ИдСв") ?? node;
+
+                // ИП: <СвИП ИННФЛ=... ОГРНИП=...><ФИО Фамилия=... Имя=... Отчество=... /></СвИП>
+                var ip = idSv.Descendants()
+                    .FirstOrDefault(e => e.Name.LocalName == "СвИП");
+                if (ip != null)
+                {
+                    string fio = ExtractFio(ip);
+                    if (!string.IsNullOrWhiteSpace(fio)) return "ИП " + fio;
+                }
+
+                // ФЛ: <СвФЛ ...> / <СвФЛУч ...>
+                var fl = idSv.Descendants()
+                    .FirstOrDefault(e => e.Name.LocalName == "СвФЛ"
+                                      || e.Name.LocalName == "СвФЛУч");
+                if (fl != null)
+                {
+                    string fio = ExtractFio(fl);
+                    if (!string.IsNullOrWhiteSpace(fio)) return fio;
+                }
 
                 return null;
             }
             catch { return null; }
+        }
+
+        /// <summary>
+        /// ФИО из вложенного элемента &lt;ФИО&gt; или из атрибутов самого элемента
+        /// (Фамилия / Имя / Отчество).
+        /// </summary>
+        private static string ExtractFio(XElement owner)
+        {
+            var fio = owner.Descendants()
+                .FirstOrDefault(e => e.Name.LocalName == "ФИО");
+
+            string last = ((string)fio?.Attribute("Фамилия")
+                           ?? (string)owner.Attribute("Фамилия"))?.Trim();
+            string first = ((string)fio?.Attribute("Имя")
+                            ?? (string)owner.Attribute("Имя"))?.Trim();
+            string middle = ((string)fio?.Attribute("Отчество")
+                             ?? (string)owner.Attribute("Отчество"))?.Trim();
+
+            string result = string.Join(" ", new[] { last, first, middle }
+                .Where(p => !string.IsNullOrWhiteSpace(p)));
+
+            return string.IsNullOrWhiteSpace(result) ? null : result;
         }
 
         private static int ExtractPackageCount(string xml)
@@ -525,7 +542,7 @@ namespace SbisEtrn.Services
                 if (node == null) return 0m;
 
                 string raw = (string)node.Attribute("МасБрутЗнач");
-                return ParseDecimalUniversal(raw);
+                return SbisApiClientParser.TryParseDecimal(raw, out var value) ? value : 0m;
             }
             catch { return 0m; }
         }

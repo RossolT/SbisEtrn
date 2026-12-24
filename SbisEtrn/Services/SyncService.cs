@@ -25,6 +25,13 @@ namespace SbisEtrn.Services
         private readonly ISettingsRepository _settings;
         private readonly AuthService _auth;
 
+        /// <summary>
+        /// Ключ единственной организации, документы которой вернул API
+        /// при последней полной синхронизации (null, если организаций несколько
+        /// или документов нет).
+        /// </summary>
+        public string LastSyncOrganizationKey { get; private set; }
+
         public SyncService(
             ISbisApiClient api,
             IDocumentRepository documents,
@@ -65,6 +72,10 @@ namespace SbisEtrn.Services
             Logger.Info("Шаг 2: Запрос списка документов из API...");
             var response = await _api.GetIncomingDocumentsAsync(
                 _auth.SessionId, from, to).ConfigureAwait(false);
+
+            LastSyncOrganizationKey = ResolveSingleOrganizationKey(response);
+            if (!string.IsNullOrWhiteSpace(LastSyncOrganizationKey))
+                Logger.Info($"Организация из ответа API: {LastSyncOrganizationKey}");
 
             int apiCount = response?.Documents?.Count ?? 0;
             Logger.Info($"ОК. Получено документов: {apiCount}");
@@ -115,44 +126,72 @@ namespace SbisEtrn.Services
             int eventCount = changes?.Events?.Count ?? 0;
             Logger.Info($"Получено событий: {eventCount}");
 
-            if (eventCount == 0)
+            if (eventCount == 0 || changes.Events == null)
             {
                 await SaveLastChangesSyncAsync(toLocal).ConfigureAwait(false);
                 return 0;
             }
 
-            var updates = new List<DocumentEntity>();
+            // СБИС.СписокИзменений возвращает не только само событие, но и
+            // актуальные данные документа: "Состояние" (Код/Название) и
+            // "КодПеревозки" (переход/фаза). Именно они являются статусом
+            // документа, а не Название события или НазваниеПерехода.
+            var updates = new Dictionary<string, DocumentEntity>(
+                StringComparer.OrdinalIgnoreCase);
             var now = DateTime.UtcNow;
+            int missingState = 0;
 
             foreach (var ev in changes.Events)
             {
                 if (ev == null || string.IsNullOrWhiteSpace(ev.DocumentId))
                     continue;
 
-                var lastCode = ev.TransportCodes?.LastOrDefault();
-                string status = lastCode?.TransitionName
-                             ?? lastCode?.PhaseName
-                             ?? ev.Name;
+                int.TryParse(ev.DocumentStateCode, out var stateCode);
+                string stateName = string.IsNullOrWhiteSpace(ev.DocumentStateName)
+                    ? null
+                    : ev.DocumentStateName.Trim();
+                if (stateName == null) missingState++;
 
-                updates.Add(new DocumentEntity
+                var lastCode = ev.TransportCodes?.LastOrDefault();
+
+                updates[ev.DocumentId] = new DocumentEntity
                 {
                     Id = ev.DocumentId,
-                    DocumentDate = DateTime.MinValue,
-                    Status = status,
+                    Number = string.IsNullOrWhiteSpace(ev.DocumentNumber)
+                        ? null : ev.DocumentNumber.Trim(),
+                    DocumentDate = ev.DocumentDate ?? DateTime.MinValue,
+                    Status = stateName,
+                    StateCode = stateCode,
+                    TransportCode = lastCode?.Code,
+                    TransportPhase = lastCode?.PhaseName,
+                    TransportTransition = lastCode?.TransitionName,
+                    OurOrganizationFullName =
+                        string.IsNullOrWhiteSpace(ev.DocumentOrganizationFullName)
+                            ? null : ev.DocumentOrganizationFullName.Trim(),
+                    OurOrganizationKey =
+                        string.IsNullOrWhiteSpace(ev.DocumentOrganizationKey)
+                            ? null : ev.DocumentOrganizationKey.Trim(),
                     LastSyncUtc = now
-                });
+                };
             }
 
+            if (missingState > 0)
+                Logger.Warn($"У {missingState} событий нет данных о состоянии документа — " +
+                            "статус существующих записей не изменится.");
+
+            int updated = 0;
             if (updates.Count > 0)
             {
                 Logger.Info($"Обновляем статус для {updates.Count} документов...");
-                await _documents.UpsertRangeAsync(updates).ConfigureAwait(false);
+                updated = await _documents.UpdateFromChangesAsync(updates.Values)
+                    .ConfigureAwait(false);
+                Logger.Info($"Обновлено в локальном кэше: {updated} из {updates.Count}");
             }
 
             await SaveLastChangesSyncAsync(toLocal).ConfigureAwait(false);
 
             Logger.Info("SyncChangesAsync завершён.");
-            return updates.Count;
+            return updated;
         }
 
         // ================================================================
@@ -180,6 +219,21 @@ namespace SbisEtrn.Services
         private Task SaveLastChangesSyncAsync(DateTime local) =>
             _settings.SetValueAsync(LastChangesSyncKey,
                 local.ToString("yyyy-MM-dd HH:mm:ss"));
+
+        private static string ResolveSingleOrganizationKey(DocumentListResponse response)
+        {
+            var documents = response?.Documents;
+            if (documents == null || documents.Count == 0) return null;
+
+            var keys = documents
+                .Where(d => d?.OurOrganization != null)
+                .Select(d => d.OurOrganizationKey)
+                .Where(k => !string.IsNullOrWhiteSpace(k))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            return keys.Count == 1 ? keys[0] : null;
+        }
 
         // ================================================================
         // Маппинг и обогащение
@@ -209,6 +263,7 @@ namespace SbisEtrn.Services
                     TransportPhase = doc.TransportPhase,
                     TransportTransition = doc.TransportTransition,
                     OurOrganizationFullName = doc.OurOrganizationFullName,
+                    OurOrganizationKey = doc.OurOrganizationKey,
                     PdfLink = doc.PdfLink,
                     DocumentUrl = doc.Link,
                     LastSyncUtc = now

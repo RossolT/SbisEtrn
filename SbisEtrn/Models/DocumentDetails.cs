@@ -48,9 +48,93 @@ namespace SbisEtrn.Models
 
     public class OrganizationInfo
     {
+        [JsonProperty("ИдентификаторБиллинга")] public string BillingId { get; set; }
+        [JsonProperty("ИдентификаторИС")] public string IsId { get; set; }
         [JsonProperty("СвЮЛ")] public UlInfo Ul { get; set; }
+        [JsonProperty("СвФЛ")] public FlInfo Fl { get; set; }
+        [JsonProperty("СвИП")] public FlInfo Ip { get; set; }
         [JsonProperty("Тип")] public string Type { get; set; }
-        [JsonIgnore] public string Name => Ul?.Name;
+
+        [JsonIgnore]
+        public string Inn
+        {
+            get
+            {
+                return NormalizeInn(Ul?.Inn)
+                    ?? NormalizeInn(Fl?.Inn)
+                    ?? NormalizeInn(Ip?.Inn);
+            }
+        }
+
+        [JsonIgnore]
+        public string Name
+        {
+            get
+            {
+                if (!string.IsNullOrWhiteSpace(Ul?.Name)) return Ul.Name.Trim();
+                if (!string.IsNullOrWhiteSpace(Ul?.FullName)) return Ul.FullName.Trim();
+                return FirstNonEmpty(Fl?.FullName, Ip?.FullName);
+            }
+        }
+
+        /// <summary>
+        /// Полное наименование организации (для Т3 и отображения).
+        /// Для ИП/ФЛ добавляется префикс «ИП ».
+        /// </summary>
+        [JsonIgnore]
+        public string FullName
+        {
+            get
+            {
+                if (!string.IsNullOrWhiteSpace(Ul?.FullName)) return Ul.FullName.Trim();
+                if (!string.IsNullOrWhiteSpace(Ul?.Name)) return Ul.Name.Trim();
+
+                string personName = FirstNonEmpty(Fl?.FullName, Ip?.FullName);
+                if (string.IsNullOrWhiteSpace(personName)) return null;
+
+                bool isIp = Ip != null
+                    || string.Equals(Type, "ИП", StringComparison.OrdinalIgnoreCase);
+                return isIp && !personName.StartsWith("ИП ", StringComparison.OrdinalIgnoreCase)
+                    ? "ИП " + personName
+                    : personName;
+            }
+        }
+
+        /// <summary>
+        /// Стабильный ключ организации для фильтрации документов в локальном кэше.
+        /// Приоритет — ИНН, иначе нормализованное полное наименование.
+        /// </summary>
+        [JsonIgnore]
+        public string Key => BuildKey(Inn, FullName ?? Name);
+
+        public static string BuildKey(string inn, string fullName)
+        {
+            string normalizedInn = NormalizeInn(inn);
+            if (!string.IsNullOrWhiteSpace(normalizedInn))
+                return "INN:" + normalizedInn;
+
+            if (!string.IsNullOrWhiteSpace(fullName))
+                return "NAME:" + fullName.Trim();
+
+            return null;
+        }
+
+        public static string NormalizeInn(string inn)
+        {
+            if (string.IsNullOrWhiteSpace(inn)) return null;
+            string result = inn.Trim().Replace(" ", string.Empty);
+            return result.Length == 0 ? null : result;
+        }
+
+        private static string FirstNonEmpty(params string[] values)
+        {
+            foreach (var value in values)
+            {
+                if (!string.IsNullOrWhiteSpace(value))
+                    return value.Trim();
+            }
+            return null;
+        }
     }
 
     public class ResponsibleInfo

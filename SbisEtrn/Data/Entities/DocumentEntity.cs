@@ -27,6 +27,13 @@ namespace SbisEtrn.Data.Entities
         public string CargoName { get; set; }
 
         public string OurOrganizationFullName { get; set; }
+
+        /// <summary>
+        /// Ключ нашей организации (ИНН или полное наименование) для фильтрации
+        /// документов текущей организации в общем локальном кэше.
+        /// </summary>
+        public string OurOrganizationKey { get; set; }
+
         public string PdfLink { get; set; }
 
         /// <summary>

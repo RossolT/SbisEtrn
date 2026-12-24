@@ -11,7 +11,7 @@ namespace SbisEtrn.Models
         /// <summary>Идентификатор документа.</summary>
         public string DocumentId { get; set; }
 
-        /// <summary>Название перехода (например, "Получен").</summary>
+        /// <summary>Название перехода (например, "Получен полностью").</summary>
         public string Action { get; set; }
 
         /// <summary>Отпечаток сертификата подписи.</summary>

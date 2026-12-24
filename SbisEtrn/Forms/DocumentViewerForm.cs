@@ -15,6 +15,7 @@ namespace SbisEtrn.Forms
 
         private string _pendingUrl;
         private readonly string _title;
+        private readonly System.Drawing.Icon _appIcon;
         private bool _initialized;
 
         public DocumentViewerForm(string url, string title)
@@ -22,8 +23,11 @@ namespace SbisEtrn.Forms
             _url = url;
             _title = title ?? "Просмотр документа";
             InitializeComponent();
-            this.Icon = System.Drawing.Icon.ExtractAssociatedIcon(
-        System.Windows.Forms.Application.ExecutablePath);
+            UiTheme.EnableDarkTitleBar(this);
+            _appIcon = System.Drawing.Icon.ExtractAssociatedIcon(
+                Application.ExecutablePath);
+            if (_appIcon != null)
+                Icon = _appIcon;
         }
 
         private async void DocumentViewerForm_Load(object sender, EventArgs e)
@@ -97,7 +101,7 @@ namespace SbisEtrn.Forms
                 _loadingPanel.Visible = true;
                 _loadingPanel.BringToFront();
 
-                var result = MessageBox.Show(
+                var result = UiMessageBox.Show(this,
                     "Не удалось открыть встроенный браузер WebView2.\n\n" +
                     "Вероятно, не установлен WebView2 Runtime.\n\n" +
                     "Открыть ссылку во внешнем браузере?\n\n" +
@@ -116,7 +120,7 @@ namespace SbisEtrn.Forms
                     }
                     catch (Exception ex2)
                     {
-                        MessageBox.Show("Не удалось открыть ссылку: " + ex2.Message,
+                        UiMessageBox.Show(this, "Не удалось открыть ссылку: " + ex2.Message,
                             "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
                 }

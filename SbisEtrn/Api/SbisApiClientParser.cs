@@ -78,10 +78,19 @@ namespace SbisEtrn.Api
                 {
                     r.CargoName = (string)opGruz.Attribute("НаимГруз");
 
-                    string gross = (string)opGruz.Attribute("МасБрутЗнач");
-                    if (!string.IsNullOrWhiteSpace(gross) &&
-                        decimal.TryParse(gross.Replace(',', '.'),
-                            NumberStyles.Any, CultureInfo.InvariantCulture, out var gw))
+                    // В реальном Т1 вес брутто находится во вложенном ПлМасГруз
+                    // (Атрибут МасБрутЗнач), но поддерживаем и вариант на ОпГруз.
+                    string grossRaw = (string)opGruz.Attribute("МасБрутЗнач");
+                    if (string.IsNullOrWhiteSpace(grossRaw))
+                    {
+                        var plMass = opGruz.Descendants()
+                                           .FirstOrDefault(e => e.Name.LocalName == "ПлМасГруз")
+                                     ?? doc.Descendants()
+                                           .FirstOrDefault(e => e.Name.LocalName == "ПлМасГруз");
+                        grossRaw = (string)plMass?.Attribute("МасБрутЗнач");
+                    }
+
+                    if (TryParseDecimal(grossRaw, out var gw))
                         r.GrossWeight = gw;
 
                     string count = (string)opGruz.Attribute("КолМестГр");
@@ -92,13 +101,10 @@ namespace SbisEtrn.Api
 
                 // ---- Стоимость груза ----
                 var cennGruz = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "ЦеннГруз");
-                if (cennGruz != null)
+                if (cennGruz != null &&
+                    TryParseDecimal((string)cennGruz.Attribute("СтЦеннГр"), out var cv))
                 {
-                    string val = (string)cennGruz.Attribute("СтЦеннГр");
-                    if (!string.IsNullOrWhiteSpace(val) &&
-                        decimal.TryParse(val.Replace(',', '.'),
-                            NumberStyles.Any, CultureInfo.InvariantCulture, out var cv))
-                        r.CargoValue = cv;
+                    r.CargoValue = cv;
                 }
 
                 // ---- Водитель ----
@@ -134,8 +140,10 @@ namespace SbisEtrn.Api
             }
         }
 
-        private static string ExtractAddress(XDocument doc, string nodeName)
+        public static string ExtractAddress(XDocument doc, string nodeName)
         {
+            if (doc == null) return null;
+
             var node = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == nodeName);
             if (node == null) return null;
 
@@ -150,6 +158,40 @@ namespace SbisEtrn.Api
             if (rf != null) return BuildAddressFromAdresRf(rf);
 
             return null;
+        }
+
+        /// <summary>
+        /// Разбирает десятичное число из XML-атрибута (точка/запятая, пробелы-разделители).
+        /// </summary>
+        public static bool TryParseDecimal(string raw, out decimal value)
+        {
+            value = 0m;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+
+            // Убираем пробелы-разделители разрядов (в т.ч. неразрывные).
+            var s = raw.Trim()
+                .Replace(" ", string.Empty)
+                .Replace("\u00A0", string.Empty)
+                .Replace("\u202F", string.Empty);
+
+            int comma = s.LastIndexOf(',');
+            int dot = s.LastIndexOf('.');
+
+            if (comma >= 0 && dot >= 0)
+            {
+                // Десятичный разделитель — тот, что правее; второй убираем как групповой.
+                if (comma > dot)
+                    s = s.Replace(".", string.Empty).Replace(',', '.');
+                else
+                    s = s.Replace(",", string.Empty);
+            }
+            else if (comma >= 0)
+            {
+                // Запятая без точки — десятичный разделитель.
+                s = s.Replace(',', '.');
+            }
+
+            return decimal.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
         }
 
         private static string BuildAddressFromAdresRf(XElement rf)
