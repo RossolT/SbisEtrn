@@ -871,14 +871,15 @@ namespace SbisEtrn.Forms
             try
             {
                 SetBusy(true, $"Приёмка груза №{doc.Number}...");
-                Logger.Info($"--- Приемка: {doc.Id}, действие={action}, " +
+                Logger.Info($"--- Приемка: {doc.Id}, действие={T3XmlBuilder.GetActionDisplayName(action)} ({action}), " +
                             $"прибытие={data.ArrivalDateTime:dd.MM.yyyy HH:mm}, " +
                             $"убытие={data.DepartureDateTime:dd.MM.yyyy HH:mm} ---");
 
                 await Program.AppServices.DocumentService.AcceptCargoAsync(
                     doc.Id, thumbprint, action, comment: null, acceptanceData: data);
 
-                UiMessageBox.Show(this, $"Приёмка выполнена: {action}",
+                UiMessageBox.Show(this,
+                    $"Приёмка выполнена: {T3XmlBuilder.GetActionDisplayName(action)}",
                     "Успех", MessageBoxButtons.OK, MessageBoxIcon.Information);
 
                 await LoadFromCacheAsync();
@@ -942,7 +943,7 @@ namespace SbisEtrn.Forms
 
                 var rbOk = new UiRadioButton
                 {
-                    Text = T3XmlBuilder.ActionFull,
+                    Text = T3XmlBuilder.ActionFullDisplay,
                     Checked = true,
                     Location = new Point(20, 58),
                     BackColor = UiTheme.Card,
@@ -951,7 +952,7 @@ namespace SbisEtrn.Forms
                 };
                 var rbPart = new UiRadioButton
                 {
-                    Text = T3XmlBuilder.ActionPartial,
+                    Text = T3XmlBuilder.ActionPartialDisplay,
                     Location = new Point(20, 90),
                     BackColor = UiTheme.Card,
                     ForeColor = UiTheme.Text,

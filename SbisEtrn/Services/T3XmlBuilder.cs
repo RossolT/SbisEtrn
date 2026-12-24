@@ -9,8 +9,19 @@ namespace SbisEtrn.Services
 {
     public static class T3XmlBuilder
     {
-        public const string ActionFull = "Получен полностью";
+        // Названия действий в API СБИС (поле "Название" в СБИС.ПодготовитьДействие).
+        // Для полной приёмки сервер ожидает именно "Получен", а не UI-подпись.
+        public const string ActionFull = "Получен";
         public const string ActionPartial = "Получен частично";
+
+        // Текст для интерфейса (радиокнопки в диалоге выбора действия).
+        public const string ActionFullDisplay = "Получен полностью";
+        public const string ActionPartialDisplay = "Получен частично";
+
+        public static string GetActionDisplayName(string action)
+        {
+            return action == ActionFull ? ActionFullDisplay : action;
+        }
 
         private const string SoderzhOperFull =
             "Лицом, управомоченным на получение груза, при указанных обстоятельствах " +

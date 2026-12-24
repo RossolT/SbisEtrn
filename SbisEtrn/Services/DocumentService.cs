@@ -188,7 +188,7 @@ namespace SbisEtrn.Services
                 throw new ArgumentException("Не указан отпечаток сертификата.",
                     nameof(certificateThumbprint));
 
-            Logger.Info($"--- Приёмка: документ={documentId}, действие='{action}' ---");
+            Logger.Info($"--- Приёмка: документ={documentId}, действие='{T3XmlBuilder.GetActionDisplayName(action)}' ({action}) ---");
 
             if (acceptanceData != null)
             {
